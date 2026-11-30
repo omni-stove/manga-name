@@ -10,6 +10,9 @@ export const MEMBER_ROLES = ['editor', 'commenter', 'viewer'] as const
 /** プロジェクトの本文を何でも書けるロール */
 export const canEdit = (role: ProjectRole) => role === 'owner' || role === 'editor'
 
+/** commenter が書けるページのキー。手描きメモ（Page.scribbles）と赤入れ（Page.comments） */
+const ANNOTATION_KEYS: ReadonlySet<string> = new Set(['scribbles', 'comments'])
+
 /** プロジェクトでの user のロール。プロジェクトが無いか参加していなければ null */
 export async function projectRole(
   db: D1Database,
@@ -28,44 +31,51 @@ export async function projectRole(
   return row?.role ?? null
 }
 
-/** 比較用に、全ページの scribbles と updatedAt を除いた JSON */
-function withoutScribbles(project: Project) {
+/** 比較用に、全ページの scribbles と comments、updatedAt を除いた JSON */
+function withoutAnnotations(project: Project) {
   return JSON.stringify({
     ...project,
     updatedAt: undefined,
     episodes: project.episodes.map((e) => ({
       ...e,
-      pages: e.pages.map((p) => ({ ...p, scribbles: undefined })),
+      pages: e.pages.map((p) => ({ ...p, scribbles: undefined, comments: undefined })),
     })),
   })
 }
 
-/** saved（保存済みの JSON 文字列）から next への変更が、ページの scribbles だけなら true */
-export function changesOnlyScribbles(saved: string, next: Project): boolean {
+/** saved（保存済みの JSON 文字列）から next への変更が、ページの scribbles と comments だけなら true */
+export function changesOnlyAnnotations(saved: string, next: Project): boolean {
   let before: Project
   try {
     before = parseProject(JSON.parse(saved))
   } catch {
     return false
   }
-  return withoutScribbles(before) === withoutScribbles(next)
+  return withoutAnnotations(before) === withoutAnnotations(next)
 }
 
-/** type が、キー scribbles に置かれた型（Page.scribbles）かその子孫なら true */
-function insideScribbles(type: Pick<Y.AbstractType<unknown>, '_item'>): boolean {
+/** type が、キー scribbles か comments に置かれた型（Page.scribbles、Page.comments）かその子孫なら true */
+function insideAnnotations(type: Pick<Y.AbstractType<unknown>, '_item'>): boolean {
   for (
     let item = type._item;
     item !== null;
     item = (item.parent as Y.AbstractType<unknown>)._item
   ) {
-    if (item.parentSub === 'scribbles') return true
+    if (item.parentSub !== null && ANNOTATION_KEYS.has(item.parentSub)) return true
   }
   return false
 }
 
+/** type が、キー pages に置かれた Y.Array の要素（Page）で、キー comments に Y.Array を持つなら true */
+function isPageWithComments(type: object): boolean {
+  if (!(type instanceof Y.Map) || !(type.get('comments') instanceof Y.Array)) return false
+  const parent = type._item?.parent
+  return parent instanceof Y.Array && parent._item?.parentSub === 'pages'
+}
+
 /**
  * update を doc に当てたときに変わるのが、role が書いてよい範囲だけなら true。doc は変えない。
- * owner と editor は何でも、commenter はページの scribbles の中だけ、viewer は何も変えられない。
+ * owner と editor は何でも、commenter はページの scribbles と comments の中だけ、viewer は何も変えられない。
  * 依存が欠けて当て切れない update も false にする。保留された部分が後から届く更新で効いてしまうため
  */
 export function updateAllowed(doc: Y.Doc, update: Uint8Array, role: ProjectRole): boolean {
@@ -77,7 +87,9 @@ export function updateAllowed(doc: Y.Doc, update: Uint8Array, role: ProjectRole)
   copy.on('afterTransaction', (transaction: Y.Transaction) => {
     for (const [type, keys] of transaction.changed) {
       if (role !== 'commenter') allowed = false
-      else if (insideScribbles(type)) continue
+      else if (insideAnnotations(type)) continue
+      // comments は省略できるので、最初の赤入れはページに comments の配列ごと足す。キーを消すことは許さない
+      else if (keys.size === 1 && keys.has('comments') && isPageWithComments(type)) continue
       // クライアントは scribbles の変更と同じトランザクションでルートの updatedAt も書く
       else if (type._item === null && keys.size === 1 && keys.has('updatedAt')) continue
       else allowed = false

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import {
   canEdit,
-  changesOnlyScribbles,
+  changesOnlyAnnotations,
   type ProjectRole,
   projectRole,
   updateAllowed,
@@ -18,6 +18,24 @@ function withScribble(project: Project): Project {
   return next
 }
 
+function withComment(project: Project): Project {
+  const next = structuredClone(project)
+  const page = next.episodes[0]?.pages[0]
+  if (!page) throw new Error('fixture has no page')
+  page.comments = [
+    {
+      id: 'cm_1',
+      target: { kind: 'panel', panelId: 'pn_missing' },
+      authorId: 'co',
+      authorName: 'commenter',
+      createdAt: '2026-11-30T00:00:00.000Z',
+      body: 'ここを大きく',
+      replies: [],
+    },
+  ]
+  return next
+}
+
 describe('canEdit', () => {
   test('is true only for owner and editor', () => {
     expect(canEdit('owner')).toBe(true)
@@ -27,43 +45,71 @@ describe('canEdit', () => {
   })
 })
 
-describe('changesOnlyScribbles', () => {
+describe('changesOnlyAnnotations', () => {
   const project = fixtures.samplePage01
   const saved = JSON.stringify(project)
 
   test('true when only scribbles and updatedAt change', () => {
-    expect(changesOnlyScribbles(saved, project)).toBe(true)
-    expect(changesOnlyScribbles(saved, withScribble(project))).toBe(true)
+    expect(changesOnlyAnnotations(saved, project)).toBe(true)
+    expect(changesOnlyAnnotations(saved, withScribble(project))).toBe(true)
     expect(
-      changesOnlyScribbles(saved, {
+      changesOnlyAnnotations(saved, {
         ...withScribble(project),
         updatedAt: '2030-01-01T00:00:00.000Z',
       }),
     ).toBe(true)
   })
 
-  test('true when existing scribbles are removed', () => {
-    const before = JSON.stringify(withScribble(project))
-    expect(changesOnlyScribbles(before, project)).toBe(true)
+  test('true when comments are added, replied to, resolved or removed', () => {
+    const commented = withComment(project)
+    expect(changesOnlyAnnotations(saved, commented)).toBe(true)
+    expect(changesOnlyAnnotations(saved, withComment(withScribble(project)))).toBe(true)
+
+    const replied = structuredClone(commented)
+    const thread = replied.episodes[0]?.pages[0]?.comments?.[0]
+    if (!thread) throw new Error('withComment added no comment')
+    thread.replies.push({
+      id: 'cr_1',
+      authorId: 'alice',
+      authorName: 'owner',
+      createdAt: '2026-11-30T01:00:00.000Z',
+      body: '直しました',
+    })
+    thread.resolvedAt = '2026-11-30T02:00:00.000Z'
+    thread.resolvedBy = 'co'
+    expect(changesOnlyAnnotations(JSON.stringify(commented), replied)).toBe(true)
+    expect(changesOnlyAnnotations(JSON.stringify(replied), project)).toBe(true)
   })
 
-  test('false when anything besides scribbles changes', () => {
-    expect(changesOnlyScribbles(saved, { ...withScribble(project), title: 'changed' })).toBe(false)
+  test('true when existing scribbles are removed', () => {
+    const before = JSON.stringify(withScribble(project))
+    expect(changesOnlyAnnotations(before, project)).toBe(true)
+  })
+
+  test('false when anything besides scribbles and comments changes', () => {
+    const titled = { ...withComment(withScribble(project)), title: 'changed' }
+    expect(changesOnlyAnnotations(saved, titled)).toBe(false)
 
     const moved = withScribble(project)
     const panel = moved.episodes[0]?.pages[0]?.panels[0]
     if (!panel) throw new Error('fixture has no panel')
     panel.rect = { ...panel.rect, h: 0.2 }
-    expect(changesOnlyScribbles(saved, moved)).toBe(false)
+    expect(changesOnlyAnnotations(saved, moved)).toBe(false)
+
+    const noted = withComment(project)
+    const page = noted.episodes[0]?.pages[0]
+    if (!page) throw new Error('fixture has no page')
+    page.note = 'changed'
+    expect(changesOnlyAnnotations(saved, noted)).toBe(false)
 
     const added = structuredClone(project)
     added.episodes[0]?.pages.push({ id: 'pg_new', panels: [], scribbles: [] })
-    expect(changesOnlyScribbles(saved, added)).toBe(false)
+    expect(changesOnlyAnnotations(saved, added)).toBe(false)
   })
 
   test('false when the saved JSON is not a valid project', () => {
-    expect(changesOnlyScribbles('{', project)).toBe(false)
-    expect(changesOnlyScribbles(JSON.stringify({ schemaVersion: 1 }), project)).toBe(false)
+    expect(changesOnlyAnnotations('{', project)).toBe(false)
+    expect(changesOnlyAnnotations(JSON.stringify({ schemaVersion: 1 }), project)).toBe(false)
   })
 })
 
@@ -180,7 +226,76 @@ describe('updateAllowed', () => {
     ).toBe(true)
   })
 
-  test('a commenter may not change anything outside the scribbles', () => {
+  const commentsOf = (doc: Y.Doc) => pageOf(doc).get('comments') as Y.Array<Y.Map<unknown>>
+  const thread = (id: string) =>
+    new Y.Map<unknown>([
+      ['id', id],
+      ['replies', new Y.Array()],
+    ])
+
+  /** projectDoc の 1 ページ目に、指摘を 1 つ持つ comments を足した doc */
+  function commentedDoc() {
+    const doc = projectDoc()
+    doc.transact(() => pageOf(doc).set('comments', Y.Array.from([thread('cm_0')])))
+    return doc
+  }
+
+  test('a commenter may add the comments of a page and change them', () => {
+    const doc = projectDoc()
+    expect(
+      updateAllowed(
+        doc,
+        updateOf(doc, (c) => {
+          pageOf(c).set('comments', Y.Array.from([thread('cm_1')]))
+          c.getMap('project').set('updatedAt', '2026-02-01T00:00:00.000Z')
+        }),
+        'commenter',
+      ),
+      'the first comment',
+    ).toBe(true)
+
+    const commented = commentedDoc()
+    const allowed: [string, (c: Y.Doc) => void][] = [
+      ['another comment', (c) => commentsOf(c).push([thread('cm_1')])],
+      [
+        'a reply',
+        (c) => (commentsOf(c).get(0).get('replies') as Y.Array<unknown>).push([new Y.Map()]),
+      ],
+      ['resolving', (c) => commentsOf(c).get(0).set('resolvedAt', '2026-02-01T00:00:00.000Z')],
+      ['removing a comment', (c) => commentsOf(c).delete(0, 1)],
+      [
+        'a comment with a stroke',
+        (c) => {
+          commentsOf(c).push([thread('cm_1')])
+          addStroke(c)
+        },
+      ],
+    ]
+    for (const [name, change] of allowed) {
+      expect(updateAllowed(commented, updateOf(commented, change), 'commenter'), name).toBe(true)
+    }
+  })
+
+  test('a commenter may not remove the comments key or put comments outside a page', () => {
+    const doc = commentedDoc()
+    const denied: [string, (c: Y.Doc) => void][] = [
+      ['removing the comments key', (c) => pageOf(c).delete('comments')],
+      ['comments that are not an array', (c) => pageOf(c).set('comments', 'x')],
+      ['comments on the root', (c) => c.getMap('project').set('comments', new Y.Array())],
+      [
+        'comments with a panel',
+        (c) => {
+          commentsOf(c).push([thread('cm_1')])
+          ;(pageOf(c).get('panels') as Y.Array<unknown>).delete(0, 1)
+        },
+      ],
+    ]
+    for (const [name, change] of denied) {
+      expect(updateAllowed(doc, updateOf(doc, change), 'commenter'), name).toBe(false)
+    }
+  })
+
+  test('a commenter may not change anything outside the scribbles and comments', () => {
     const doc = projectDoc()
     const denied: [string, (c: Y.Doc) => void][] = [
       ['title', (c) => c.getMap('project').set('title', 'x')],
