@@ -77,7 +77,9 @@ test('owner がコマに書いた赤入れが commenter に届いて返信でき
   await openPage(b, 1)
 
   // 指摘のひも付け先を押すと、そのコマを選ぶ
-  await thread(b, body).getByRole('button', { name: m.web_comments_target_panel({ n: 1 }) }).click()
+  await thread(b, body)
+    .getByRole('button', { name: m.web_comments_target_panel({ n: 1 }) })
+    .click()
   await expect(
     panelInspector(b).getByText(m.inspector_panel_title({ order: 1 }), { exact: true }),
   ).toBeVisible()

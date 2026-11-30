@@ -32,9 +32,7 @@ test('話の画面の「読む」から見開きでめくって最後まで読�
   await expect(readerPage(page, 2)).toHaveAttribute('data-side', 'right')
   await expect(readerPage(page, 3)).toHaveAttribute('data-side', 'left')
   // 最後の見開きより先へはめくらない
-  await expect(
-    page.getByRole('button', { name: m.web_reader_next(), exact: true }),
-  ).toBeDisabled()
+  await expect(page.getByRole('button', { name: m.web_reader_next(), exact: true })).toBeDisabled()
   await page.keyboard.press('ArrowLeft')
   await expect(counter(page, '2–3')).toBeVisible()
   await page.keyboard.press('ArrowRight')
