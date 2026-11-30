@@ -12,6 +12,7 @@
       "entry": [
         "src/store/project-store.ts",
         "src/store/yjs-project-store.ts",
+        "src/comment-panel.tsx",
         "src/routeTree.gen.ts"
       ]
     },

@@ -314,11 +314,12 @@ if (import.meta.vitest) {
   const { afterEach, describe, expect, test, vi } = import.meta.vitest
   const { act } = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { applyPatches, produce } = await import('immer')
+  const { applyPatches, enablePatches, produce } = await import('immer')
   const { PageSchema } = await import('@manga/schema')
   const { toImmerPatch } = await import('./store/json-patch')
 
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  enablePatches()
 
   const alice = { id: 'usr_a', name: 'アリス' }
   const bob = { id: 'usr_b', name: 'ボブ' }
@@ -375,13 +376,16 @@ if (import.meta.vitest) {
   /** onApply で受けた Patch をページに当てて描き直す、エディタの代わり */
   function Harness({ initial, onPage, onApply, ...rest }: HarnessProps) {
     const [page, setPage] = useState(initial)
+    const defaults = {
+      user: alice,
+      role: 'editor',
+      selection: null,
+      onSelectTarget: () => {},
+    } satisfies Omit<CommentPanelProps, 'page' | 'onApply'>
     return (
       <CommentPanel
         page={page}
-        user={alice}
-        role="editor"
-        selection={null}
-        onSelectTarget={() => {}}
+        {...defaults}
         {...rest}
         onApply={(patch) => {
           onApply?.(patch)
