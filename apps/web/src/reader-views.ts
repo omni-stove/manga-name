@@ -155,7 +155,7 @@ if (import.meta.vitest) {
     })
 
     test('a spread page is a view of its own', () => {
-      const pages = [page('a'), page('b', true), page('c'), page('d')]
+      const pages = [page('a'), page('b', true), page('c', true), page('d')]
       const views = readerViews({ pages }, 'rtl', false)
       expect(ids(views)).toEqual([['a'], ['b'], ['c'], ['d']])
       expect(views[1]?.[0]?.side).toBe('spread')
