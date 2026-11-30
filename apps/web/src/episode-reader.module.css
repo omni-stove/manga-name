@@ -1,0 +1,137 @@
+/* 下のナビのバー（z-index 4）と案内の覆い（5）より上、トースト（10）より下に置き、画面全体を読む面にする */
+.reader {
+  position: fixed;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-desk);
+  color: var(--text);
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-16);
+  padding-top: calc(var(--space-8) + env(safe-area-inset-top));
+  background: var(--surface-chrome);
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.counter {
+  font-variant-numeric: tabular-nums;
+}
+
+.close {
+  justify-self: end;
+}
+
+/* 横のスワイプはめくりに使うので、ブラウザには縦のスクロールと拡大だけを任せる */
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-16);
+  padding-bottom: calc(var(--space-16) + env(safe-area-inset-bottom));
+  container-type: size;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+
+/* 縦横比を保ったまま面に収まる最大の大きさにする。cq の単位は .stage の余白を除いた大きさ */
+.view {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  aspect-ratio: var(--ratio);
+  width: min(100cqw, 100cqh * (var(--ratio)));
+  box-shadow: var(--shadow);
+}
+
+.view[data-columns="1"] {
+  grid-template-columns: 1fr;
+}
+
+/* 紙は成果物の見え方なので、テーマに関係なく白地にする */
+.page {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  background: var(--paper);
+}
+
+.page[data-side="left"] {
+  grid-column: 1;
+}
+
+.page[data-side="right"] {
+  grid-column: 2;
+}
+
+.page[data-side="spread"] {
+  grid-column: 1 / span 2;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-16);
+  text-align: center;
+}
+
+.noArt {
+  position: absolute;
+  inset: auto 0 var(--space-8);
+  width: fit-content;
+  margin-inline: auto;
+  padding: var(--space-2) var(--space-8);
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--surface-raised) 85%, transparent);
+  color: var(--text-muted);
+}
+
+/* 絵の上の左右半分をそのままめくりの押し場所にする。見た目は持たない */
+.turn {
+  position: absolute;
+  inset-block: 0;
+  width: 50%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.turn[data-side="left"] {
+  left: 0;
+}
+
+.turn[data-side="right"] {
+  right: 0;
+}
+
+.turn:disabled {
+  cursor: default;
+}
+
+/* 面いっぱいのボタンなので、外側に出す既定の枠は画面の外に切れる */
+.turn:focus-visible {
+  outline-offset: -4px;
+}
