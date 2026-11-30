@@ -27,6 +27,11 @@ export interface CommentInput {
 const threadIndex = (page: Page, threadId: ID) =>
   page.comments?.findIndex((t) => t.id === threadId) ?? -1
 
+/** ページの未対応（resolvedAt の無い）指摘の数 */
+export function openCommentCount(page: Pick<Page, 'comments'>): number {
+  return page.comments?.filter((t) => t.resolvedAt === undefined).length ?? 0
+}
+
 /**
  * thread のひも付け先。指すコマやフキダシがページから消えていればページへの指摘として返す。
  * フキダシはコマの間で移されても辿れるよう、bubbleId だけでページ中を探し、見つかったコマの id を panelId にする
@@ -169,6 +174,18 @@ if (import.meta.vitest) {
     }
     return PageSchema.parse(next)
   }
+
+  describe('openCommentCount', () => {
+    test('counts the threads that are not resolved', () => {
+      expect(openCommentCount(basePage())).toBe(0)
+      const comments = [
+        thread('cm_1'),
+        thread('cm_2', { resolvedAt: later, resolvedBy: bob.id }),
+        thread('cm_3'),
+      ]
+      expect(openCommentCount({ ...basePage(), comments })).toBe(2)
+    })
+  })
 
   describe('commentTarget', () => {
     test('keeps a target that still exists', () => {

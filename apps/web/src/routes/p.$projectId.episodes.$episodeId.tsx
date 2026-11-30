@@ -1,5 +1,11 @@
 import { m } from '@manga/i18n'
-import { type Episode, type Project, pageCharacterIds, pageSlots } from '@manga/schema'
+import {
+  type Episode,
+  openCommentCount,
+  type Project,
+  pageCharacterIds,
+  pageSlots,
+} from '@manga/schema'
 import {
   Button,
   Checkbox,
@@ -45,7 +51,8 @@ export const Route = createFileRoute('/p/$projectId/episodes/$episodeId')({
 const projectRoute = getRouteApi('/p/$projectId')
 
 /**
- * 1 話分の見出し、ページの追加と下書き、ページのカードを並べる。
+ * 1 話分の見出し、ページの追加と下書きと読む画面への入口、ページのカードを並べる。
+ * カードのサムネイルには、そのページの未対応の赤入れの件数を重ねる。
  * ページの追加はダイアログ（AddPageDialog）でコマ割りや見開きを見比べて選ぶ。見開きには紙面いっぱいの枠なしのコマが 1 つ入る。
  * 1 ページ目は左ページで、歯車のエピソード設定の「右ページから始める」で右にできる。
  * カードにはノンブルと左右を出し、見開きは 2 枚分の幅で並べる。
@@ -122,6 +129,15 @@ function EpisodePages() {
         >
           {m.web_draft_title()}
         </Button>
+        {pages.length > 0 && (
+          <Link
+            to="/p/$projectId/episodes/$episodeId/read"
+            params={{ projectId, episodeId }}
+            className={styles.read}
+          >
+            {m.web_reader_open()}
+          </Link>
+        )}
       </XStack>
       {addingPage && (
         <AddPageDialog
@@ -141,6 +157,7 @@ function EpisodePages() {
             project.characters.filter((c) => c.id === id).map((c) => c.name),
           )
           const editing = peers.filter((peer) => peer.pageId === page.id)
+          const openComments = openCommentCount(page)
           return (
             <YStack
               as="li"
@@ -156,11 +173,18 @@ function EpisodePages() {
                 data-guide="page"
               >
                 <YStack gap={4}>
-                  <PageThumbnail
-                    page={page}
-                    pageSize={project.settings.pageSize}
-                    resolveAsset={resolveAsset}
-                  />
+                  <div className={styles.thumbnail}>
+                    <PageThumbnail
+                      page={page}
+                      pageSize={project.settings.pageSize}
+                      resolveAsset={resolveAsset}
+                    />
+                    {openComments > 0 && (
+                      <span className={styles.comments} data-open-comments={openComments}>
+                        {m.web_episode_open_comments({ count: openComments })}
+                      </span>
+                    )}
+                  </div>
                   <strong>{slotLabel(slot)}</strong>
                 </YStack>
               </Link>
