@@ -53,6 +53,7 @@ function useProjectScreen(): ProjectScreen {
   const { episodeId } = useParams({ strict: false })
   switch (routeId) {
     case '/p/$projectId/episodes/$episodeId':
+    case '/p/$projectId/episodes/$episodeId_/read':
       return { kind: 'episode', episodeId: episodeId ?? '' }
     case '/p/$projectId/episodes/$episodeId_/draft':
       return { kind: 'draft', episodeId: episodeId ?? '' }
