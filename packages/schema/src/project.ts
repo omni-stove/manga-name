@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { SFX_SCALE_MAX, SFX_SCALE_MIN } from './sfx-lettering'
 
-export const SCHEMA_VERSION = 35 as const
+export const SCHEMA_VERSION = 36 as const
 
 export const IdSchema = z.string().min(1)
 export const IsoDateSchema = z.iso.datetime()
@@ -236,6 +236,41 @@ export const FillSchema = z.object({
   color: z.enum(['black', 'gray']),
 })
 
+/**
+ * 赤入れのひも付け先。page はページ全体、panel はコマ、bubble はコマの中のフキダシ。
+ * 指す先が消えていてもスキーマでは断らず、画面ではページへの指摘として扱う（commentTarget）
+ */
+export const CommentTargetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('page') }),
+  z.object({ kind: z.literal('panel'), panelId: IdSchema }),
+  z.object({ kind: z.literal('bubble'), panelId: IdSchema, bubbleId: IdSchema }),
+])
+
+/** 赤入れへの返信。authorName は書いたときの表示名で、後から名前が変わっても書き換えない */
+export const CommentReplySchema = z.object({
+  id: IdSchema,
+  authorId: IdSchema,
+  authorName: z.string(),
+  createdAt: IsoDateSchema,
+  body: z.string(),
+})
+
+/**
+ * 赤入れ（ページへの指摘とその返信）。authorId と resolvedBy はユーザーの id。
+ * resolvedAt を持つものが対応済みで、再オープンすると resolvedAt と resolvedBy を外す
+ */
+export const CommentThreadSchema = z.object({
+  id: IdSchema,
+  target: CommentTargetSchema,
+  authorId: IdSchema,
+  authorName: z.string(),
+  createdAt: IsoDateSchema,
+  body: z.string(),
+  replies: z.array(CommentReplySchema),
+  resolvedAt: IsoDateSchema.optional(),
+  resolvedBy: IdSchema.optional(),
+})
+
 type RefineCtx = z.RefinementCtx
 type Path = (string | number)[]
 
@@ -362,6 +397,8 @@ const PageBaseSchema = z.object({
   sketch: z.array(StrokeSchema).optional(),
   /** ベタとトーンの塗り。コマの絵の上、フキダシと枠線の下に描き、コマの輪郭では切らない */
   fills: z.array(FillSchema).optional(),
+  /** 赤入れ。scribbles と同じく commenter も書ける */
+  comments: z.array(CommentThreadSchema).optional(),
   note: z.string().optional(),
   /** このページに当たる脚本の原文（ト書きとセリフ）。`note` は作業のメモで、脚本とは分けて持つ */
   script: z.string().optional(),
@@ -481,6 +518,9 @@ export type ReferenceImage = z.infer<typeof ReferenceImageSchema>
 export type Stroke = z.infer<typeof StrokeSchema>
 export type Fill = z.infer<typeof FillSchema>
 export type PanelActing = z.infer<typeof PanelActingSchema>
+export type CommentTarget = z.infer<typeof CommentTargetSchema>
+export type CommentReply = z.infer<typeof CommentReplySchema>
+export type CommentThread = z.infer<typeof CommentThreadSchema>
 export type Panel = z.infer<typeof PanelSchema>
 export type Page = z.infer<typeof PageSchema>
 export type LayoutTemplate = z.infer<typeof LayoutTemplateSchema>
@@ -630,6 +670,43 @@ if (import.meta.vitest) {
       expect(paths).toContain(panelPath(0, 'bubbles.0.pos.x'))
       expect(paths).toContain(panelPath(1, 'rect.w'))
       expect(paths).toContain(panelPath(1, 'bubbles.0.size.w'))
+    })
+
+    test('Page.comments may point at panels and bubbles that no longer exist', async () => {
+      const project = await loadFixture()
+      const page = project.episodes[0]?.pages[0]
+      if (!page) throw new Error('fixture has no page')
+      const thread = {
+        id: 'cm_1',
+        authorId: 'usr_1',
+        authorName: '担当',
+        createdAt: '2026-11-30T00:00:00.000Z',
+        body: 'ここを大きく',
+        replies: [
+          {
+            id: 'cr_1',
+            authorId: 'usr_2',
+            authorName: '作者',
+            createdAt: '2026-11-30T01:00:00.000Z',
+            body: '直しました',
+          },
+        ],
+      }
+      page.comments = [
+        { ...thread, target: { kind: 'page' } },
+        { ...thread, id: 'cm_2', target: { kind: 'panel', panelId: 'pn_missing' } },
+        {
+          ...thread,
+          id: 'cm_3',
+          target: { kind: 'bubble', panelId: 'pn_missing', bubbleId: 'bb_missing' },
+          resolvedAt: '2026-11-30T02:00:00.000Z',
+          resolvedBy: 'usr_1',
+        },
+      ]
+      expect(ProjectSchema.safeParse(project).success).toBe(true)
+
+      page.comments = [{ ...thread, target: { kind: 'bubble', panelId: 'pn_1' } } as never]
+      expect(issuePaths(project)).toContain('episodes.0.pages.0.comments.0.target.bubbleId')
     })
 
     test('FocusPoint.rotation is -180..180 and FocusPoint.scale is 0.25..4', async () => {

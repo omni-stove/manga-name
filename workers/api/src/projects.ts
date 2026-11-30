@@ -1,7 +1,7 @@
 import { createEmptyProject, type Project, parseProject } from '@manga/schema'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { canEdit, changesOnlyScribbles, projectRole } from './access'
+import { canEdit, changesOnlyAnnotations, projectRole } from './access'
 import { ApiException, parseOrThrow } from './api-error'
 import { deleteAssetObjects } from './asset-store'
 import { createAssetRoutes } from './assets'
@@ -46,7 +46,7 @@ const readProjectJson = (request: Request) =>
  * `/v1/projects` 以下。作ったユーザーを owner とし、参加していないプロジェクトは 404 にする。
  * 一覧は参加しているプロジェクトも自分の role 付きで返す。
  * GET / PUT は ETag に updated_at を載せ、PUT は If-Match が一致しないと 409。
- * PUT は owner と editor、commenter はページの scribbles だけを変える PUT を通し、それ以外は 403。
+ * PUT は owner と editor、commenter はページの scribbles と comments だけを変える PUT を通し、それ以外は 403。
  * DELETE は owner ならプロジェクトを消し、参加者なら自分の参加を外す。
  * `GET /:id/sync` は WebSocket を ProjectRoom（y-websocket プロトコル）にロール付きでつなぐ。ヘッダのほか、
  * `POST /:id/sync-ticket` で発行した使い捨てのチケットを `?ticket=` で渡しても認証できる。
@@ -134,7 +134,7 @@ export function createProjectsApp(now: () => number = Date.now) {
     if (!canEdit(role)) {
       // 版が If-Match と違えば saveProject が 409 にする。違う版と比べると他人の変更まで commenter の変更に数えてしまう
       const saved = await readProject(c.env.DB, id)
-      if (saved && saved.updatedAt === expected && !changesOnlyScribbles(saved.doc, project)) {
+      if (saved && saved.updatedAt === expected && !changesOnlyAnnotations(saved.doc, project)) {
         throw new ApiException('commenter_scribbles_only')
       }
     }

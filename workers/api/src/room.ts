@@ -329,7 +329,7 @@ function createRoom(ctx: DurableObjectState, env: Cloudflare.Env) {
  * 1 プロジェクト 1 インスタンスの同期サーバ。`idFromName(projectId)` で引く。
  * y-websocket と同じプロトコルで Yjs の更新を接続間に中継し、DO storage に永続化し、
  * 更新があれば SNAPSHOT_INTERVAL_MS 以内に D1 の project_ydoc_chunks に書く。
- * 接続のロールで許されない更新（commenter の scribbles 以外、viewer のすべて）は当てずに CLOSE_FORBIDDEN で閉じる。
+ * 接続のロールで許されない更新（commenter のページの scribbles と comments 以外、viewer のすべて）は当てずに CLOSE_FORBIDDEN で閉じる。
  * Durable Object はクラスでしか定義できないので、処理は createRoom に置いて委ねる。
  */
 export class ProjectRoom extends DurableObject<Cloudflare.Env> {

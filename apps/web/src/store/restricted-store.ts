@@ -3,12 +3,15 @@ import type { Patch } from '@manga/schema'
 import type { ProjectRole } from '../sharing'
 import type { WebProjectStore } from './project-store-types'
 
-const SCRIBBLES_PATH = /^\/episodes\/\d+\/pages\/\d+\/scribbles(\/|$)/
+/** commenter が書けるページの手描きメモ（scribbles）と赤入れ（comments）とその中 */
+const ANNOTATIONS_PATH = /^\/episodes\/\d+\/pages\/\d+\/(scribbles|comments)(\/|$)/
 
-/** role が patch を当ててよいなら true。commenter はページの scribbles の中だけ、viewer は何も当てられない */
+/**
+ * role が patch を当ててよいなら true。commenter はページの scribbles と comments の中だけ、viewer は何も当てられない
+ */
 function patchAllowed(patch: Patch, role: ProjectRole): boolean {
   if (role === 'owner' || role === 'editor') return true
-  return role === 'commenter' && patch.every((op) => SCRIBBLES_PATH.test(op.path))
+  return role === 'commenter' && patch.every((op) => ANNOTATIONS_PATH.test(op.path))
 }
 
 /**
@@ -48,7 +51,25 @@ if (import.meta.vitest) {
       expect(restrictStore(store, 'editor')).toBe(store)
     })
 
-    test('a commenter can only change the scribbles of a page', () => {
+    test('a commenter can change the comments of a page', () => {
+      const { applyPatch, store } = fakeStore()
+      const restricted = restrictStore(store, 'commenter')
+      restricted.applyPatch([{ op: 'add', path: '/episodes/0/pages/1/comments', value: [] }])
+      restricted.applyPatch([
+        { op: 'add', path: '/episodes/0/pages/1/comments/0/replies/-', value: {} },
+        { op: 'remove', path: '/episodes/0/pages/1/comments/0/resolvedAt' },
+      ])
+      expect(applyPatch).toHaveBeenCalledTimes(2)
+      expect(() =>
+        restricted.applyPatch([{ op: 'add', path: '/episodes/0/pages/1/commentsX', value: 1 }]),
+      ).toThrow(m.web_restricted_commenter())
+      expect(() =>
+        restricted.applyPatch([{ op: 'add', path: '/episodes/0/comments', value: [] }]),
+      ).toThrow()
+      expect(applyPatch).toHaveBeenCalledTimes(2)
+    })
+
+    test('a commenter can only change the scribbles and comments of a page', () => {
       const { applyPatch, store } = fakeStore()
       const restricted = restrictStore(store, 'commenter')
       restricted.applyPatch(scribble)

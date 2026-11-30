@@ -338,7 +338,7 @@ export function PageEditor({
   const peers = usePeers(collab)
   const role = library.role(projectId) ?? 'owner'
   const canEdit = role === 'owner' || role === 'editor'
-  // commenter は手描きメモだけ書けるので、選択と手描き以外のツールを出さない
+  // commenter がキャンバスで書けるのは手描きメモだけなので、選択と手描き以外のツールを出さない
   const tools = canEdit
     ? toolOptions()
     : toolOptions().filter(

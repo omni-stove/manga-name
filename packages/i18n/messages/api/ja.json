@@ -11,7 +11,7 @@
   "api_error_asset_too_large": "画像が {max} を超えているため、アップロードできません",
   "api_error_not_found": "見つかりません。削除されたか、参加していない可能性があります",
   "api_error_edit_forbidden": "このプロジェクトを編集する権限がありません",
-  "api_error_commenter_scribbles_only": "手描きメモのみの権限では、手描きメモ以外は変更できません",
+  "api_error_commenter_scribbles_only": "手描きメモのみの権限では、手描きメモと赤入れ以外は変更できません",
   "api_error_owner_only": "参加者の管理はオーナーだけができます",
   "api_error_invite_email_mismatch": "この招待は別のメールアドレス宛てです",
   "api_error_invalid_upload_url": "アップロード先の URL が正しくありません",
