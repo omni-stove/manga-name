@@ -20,10 +20,13 @@ import styles from './comment-panel.module.css'
 import { errorMessage } from './route-error'
 import type { ProjectRole } from './sharing'
 
-export interface CommentPanelProps {
+interface CommentPanelProps {
   page: Page
-  /** 書き込みに残す、今のユーザー */
-  user: Pick<AuthUser, 'id' | 'name'>
+  /**
+   * 書き込みに残す、今のユーザー。表示名をまだ決めていなければ「名前未設定」で残す。
+   * null（未ログイン）なら読むだけにし、ログインを促す
+   */
+  user: Pick<AuthUser, 'id' | 'name'> | null
   /** viewer では入力欄と操作のボタンを出さない */
   role: ProjectRole
   /** エディタで選択中の要素。新しい指摘のひも付け先になる */
@@ -38,7 +41,7 @@ export interface CommentPanelProps {
  * 選択中の要素から、新しい指摘のひも付け先を決める。焦点と動きの線はそれを含むコマにひも付ける。
  * 選択が無いか、選択した要素がもうページに無ければページ
  */
-export function selectionTarget(page: Page, selection: Selection): CommentTarget {
+function selectionTarget(page: Page, selection: Selection): CommentTarget {
   if (selection === null) return { kind: 'page' }
   for (const panel of page.panels) {
     if (selection.kind === 'panel' && panel.id === selection.id) {
@@ -84,7 +87,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString(getLocale())
  */
 export function CommentPanel(props: CommentPanelProps) {
   const { page, user, role, selection, onApply, onSelectTarget } = props
-  const canWrite = role !== 'viewer'
+  const canWrite = role !== 'viewer' && user !== null
   const [showResolved, setShowResolved] = useState(false)
   const [error, setError] = useState<string>()
 
@@ -104,7 +107,11 @@ export function CommentPanel(props: CommentPanelProps) {
   const threads = page.comments ?? []
   const open = threads.filter((t) => t.resolvedAt === undefined).sort(newestFirst)
   const resolved = threads.filter((t) => t.resolvedAt !== undefined).sort(newestFirst)
-  const author = { id: user.id, name: user.name }
+  // 未ログインでは書けないので、author と resolvedBy は書くときにしか使わない
+  const author = {
+    id: user?.id ?? '',
+    name: user?.name.trim() || m.web_comments_unnamed_author(),
+  }
   const now = () => new Date().toISOString()
 
   return (
@@ -117,6 +124,9 @@ export function CommentPanel(props: CommentPanelProps) {
           {m.web_comments_open_count({ count: open.length })}
         </Typography>
       </XStack>
+      {user === null && role !== 'viewer' && (
+        <Typography tone="muted">{m.web_comments_sign_in_to_write()}</Typography>
+      )}
       {canWrite && (
         <NewComment
           targetName={targetLabel(page, selectionTarget(page, selection))}
@@ -138,7 +148,7 @@ export function CommentPanel(props: CommentPanelProps) {
         canWrite={canWrite}
         onSelectTarget={onSelectTarget}
         onReply={(id, body) => apply(replyCommentPatch(page, id, { body, author, at: now() }))}
-        onToggle={(id) => apply(resolveCommentPatch(page, id, user.id, now()))}
+        onToggle={(id) => apply(resolveCommentPatch(page, id, author.id, now()))}
       />
       {resolved.length > 0 && (
         <Checkbox
@@ -609,6 +619,40 @@ if (import.meta.vitest) {
       expect(container.textContent).toContain('本文 cm_2')
       expect(buttons(container, m.web_comments_reopen())).toHaveLength(0)
       expect(onApply).not.toHaveBeenCalled()
+    })
+
+    test('asks a signed-out user to sign in and lets them only read', async () => {
+      const onApply = vi.fn()
+      const container = await render({
+        initial: basePage([thread('cm_1')]),
+        user: null,
+        onApply,
+      })
+      expect(container.textContent).toContain(m.web_comments_sign_in_to_write())
+      expect(container.textContent).toContain('本文 cm_1')
+      expect(container.querySelector('textarea')).toBeNull()
+      expect(buttons(container, m.web_comments_resolve())).toHaveLength(0)
+      expect(onApply).not.toHaveBeenCalled()
+
+      const viewer = await render({ initial: basePage(), user: null, role: 'viewer' })
+      expect(viewer.textContent).not.toContain(m.web_comments_sign_in_to_write())
+    })
+
+    test('records a user without a display name as unnamed', async () => {
+      let page = basePage()
+      const container = await render({
+        initial: page,
+        user: { id: 'usr_c', name: ' ' },
+        onPage: (next) => {
+          page = next
+        },
+      })
+      await type(writeArea(container), '名前なし')
+      await click(button(container, m.web_comments_write()))
+      expect(page.comments?.[0]).toMatchObject({
+        authorId: 'usr_c',
+        authorName: m.web_comments_unnamed_author(),
+      })
     })
 
     test('shows a comment whose target is gone as a comment on the page', async () => {

@@ -33,6 +33,7 @@ import {
   type FocusKind,
   type ID,
   type Issue,
+  openCommentCount,
   type Page,
   type PageDiagnosis,
   type Patch,
@@ -70,6 +71,7 @@ import {
   toolMenuItems,
 } from './canvas-menu'
 import { PeerBadge, peerColor, usePeers } from './collaboration-view'
+import { CommentPanel } from './comment-panel'
 import { previewPage } from './critique'
 import { CritiquePanel } from './critique-panel'
 import { chooseExportFolder, loadExportFolder, writePageFiles } from './desktop/export-folder'
@@ -124,6 +126,7 @@ import type { Peer } from './store/presence'
 import type { WebProjectStore } from './store/project-store-types'
 import { toasts } from './toasts'
 import { useAssetResolver } from './use-asset-resolver'
+import { useAuth } from './use-auth'
 import { useKeyShortcuts } from './use-key-shortcuts'
 import { useApplyPatch, useProject } from './use-project'
 import { useStoredFlag, useStoredWidth } from './use-stored-flag'
@@ -338,6 +341,7 @@ export function PageEditor({
   const peers = usePeers(collab)
   const role = library.role(projectId) ?? 'owner'
   const canEdit = role === 'owner' || role === 'editor'
+  const { user } = useAuth()
   // commenter がキャンバスで書けるのは手描きメモだけなので、選択と手描き以外のツールを出さない
   const tools = canEdit
     ? toolOptions()
@@ -918,6 +922,27 @@ export function PageEditor({
                 />
               </Area>
             </fieldset>
+            {/* commenter と viewer も開けるよう、編集できない人を止める fieldset の外に置く */}
+            <details open data-section="comments">
+              <summary>{m.web_comments_section({ count: openCommentCount(page) })}</summary>
+              <Area open={can('inspector')}>
+                <CommentPanel
+                  key={pageId}
+                  page={page}
+                  user={user}
+                  role={role}
+                  selection={selection}
+                  // 当てられない理由は useApplyPatch の文言ではなくパネルの中に出すので、throw をそのまま返す
+                  onApply={(patch) =>
+                    store.applyPatch(pagePatch(store.get(), pageId, patch), {
+                      source: 'user',
+                      label: m.web_comments_history(),
+                    })
+                  }
+                  onSelectTarget={setSelection}
+                />
+              </Area>
+            </details>
             {diagnosis && (
               <details open data-section="issues">
                 <summary>{m.web_editor_diagnosis_issues({ count: issues.length })}</summary>
