@@ -131,7 +131,11 @@ export function tourEditorAreas(step: TourStep | undefined): ReadonlySet<EditorA
  */
 export function TourGuide() {
   const progress = useStore(tour.state)
-  const routeId = useRouterState({ select: (s) => s.matches.at(-1)?.routeId })
+  // 移る途中は移る前の画面のままなので見ない。「はじめに」の beforeLoad が案内を始めた時点ではまだ一覧にいて、
+  // 一覧を案内の外とみなして始めたばかりの案内をやめてしまう
+  const routeId = useRouterState({
+    select: (s) => (s.status === 'pending' ? undefined : s.matches.at(-1)?.routeId),
+  })
   const { pageId } = useParams({ strict: false })
   const opened = useOpenedProject()
   // 最初の手順はまだプロジェクトがなく、/new と「はじめに」の外へ出たら続きの目印がないので、案内をやめる

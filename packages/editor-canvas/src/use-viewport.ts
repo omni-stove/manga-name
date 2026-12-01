@@ -1,6 +1,7 @@
 import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -39,7 +40,7 @@ function boxOf(el: Element): ClientBox {
  * 2 本指のタッチでピンチズームとパン、Space を押しながらのドラッグと中ボタンドラッグでパンする。
  * `panFromPress` を呼んだ押下も、CLICK_SLOP を超えて動いたらパンにする。動かずに離せばクリックのまま。
  * Space はカーソルがキャンバス上にあるか、キャンバスにフォーカスがあるときだけ奪う。
- * ページの大きさが変わったときと `fit` を呼んだときに全体表示に戻す
+ * ページの大きさが変わったときと `fit` を呼んだときに全体表示に戻す。`zoomBy` は要素の中心を軸にズームする
  */
 export function useViewport(svgRef: RefObject<SVGSVGElement | null>, pageW: number, pageH: number) {
   const base = useMemo(() => fitView(pageW, pageH), [pageW, pageH])
@@ -189,7 +190,23 @@ export function useViewport(svgRef: RefObject<SVGSVGElement | null>, pageW: numb
     }
   }
 
-  const fit = () => setView(() => base)
+  // 外に渡して effect の依存にもなるので、base が変わるまで同じ関数を返す
+  const fit = useCallback(
+    () => setState((s) => (s.base === base ? { base, view: base } : s)),
+    [base],
+  )
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const svg = svgRef.current
+      if (!svg) return
+      const box = boxOf(svg)
+      const center = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+      setState((s) =>
+        s.base === base ? { base, view: zoomAt(s.view, base, box, center, factor) } : s,
+      )
+    },
+    [svgRef, base],
+  )
 
-  return { view, base, spaceHeld, panning, handlers, panFromPress, fit }
+  return { view, base, spaceHeld, panning, handlers, panFromPress, fit, zoomBy }
 }

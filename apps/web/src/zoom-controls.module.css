@@ -1,0 +1,16 @@
+.controls {
+  position: absolute;
+  right: var(--space-12);
+  bottom: var(--space-12);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+}
+
+/* 倍率が変わってもボタンの位置が動かないよう、幅を 4 桁分に固定する */
+.level {
+  min-width: 4.5em;
+  font-variant-numeric: tabular-nums;
+}

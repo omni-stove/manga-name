@@ -130,3 +130,10 @@ test('「はじめに」は吹き出しのボタンか Esc で途中で終えら
   await expect(page).toHaveURL(/\/new$/)
   await expectStep(page, 1, m.web_tour_project())
 })
+
+test('一覧からナビの「はじめに」を押しても案内が始まる', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: m.web_nav_onboarding() }).click()
+  await expect(page).toHaveURL(/\/new$/)
+  await expectStep(page, 1, m.web_tour_project())
+})

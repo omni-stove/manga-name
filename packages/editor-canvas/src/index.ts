@@ -16,6 +16,7 @@ export {
 export { convertSketchPatch, type SketchConversion } from './sketch-ops'
 export type {
   CanvasMenuRequest,
+  CanvasViewport,
   EditorCanvasProps,
   FillTool,
   Layers,
