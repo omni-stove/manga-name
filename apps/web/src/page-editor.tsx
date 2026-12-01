@@ -1,6 +1,7 @@
 import { diagnosePage } from '@manga/diagnosis'
 import {
   type CanvasMenuRequest,
+  type CanvasViewport,
   convertSketchPatch,
   copyElement,
   EditorCanvas,
@@ -132,6 +133,7 @@ import { useApplyPatch, useProject } from './use-project'
 import { useStoredFlag, useStoredWidth } from './use-stored-flag'
 import { useTypefaceFonts } from './use-typeface-fonts'
 import { useUndoShortcuts } from './use-undo-shortcuts'
+import { useZoomShortcuts, ZoomControls } from './zoom-controls'
 
 // 数字キーはペンと焦点の種別に使うので、ツールは英字にする
 const toolOptions = (): readonly SegmentedOption<Tool>[] => [
@@ -366,6 +368,8 @@ export function PageEditor({
   const [inspectorWidth, setInspectorWidth] = useStoredWidth('manga.inspector.width')
   const [scriptWidth, setScriptWidth] = useStoredWidth('manga.script.width')
   const [menu, setMenu] = useState<OpenMenu | null>(null)
+  const [viewport, setViewport] = useState<CanvasViewport | null>(null)
+  useZoomShortcuts(viewport)
   // 描いている途中でページを移ったら、移った先のコマに頂点を置かないよう、どのページのコマかを持つ
   const [breakoutFor, setBreakoutFor] = useState<{ pageId: ID; panelId: ID } | null>(null)
   const breakoutPanelId = breakoutFor?.pageId === pageId ? breakoutFor.panelId : null
@@ -846,7 +850,9 @@ export function PageEditor({
             onContextMenu={can('canvas') ? setMenu : undefined}
             breakoutPanelId={canEdit ? breakoutPanelId : null}
             onBreakoutEnd={() => setBreakoutFor(null)}
+            onViewportChange={setViewport}
           />
+          {viewport && <ZoomControls viewport={viewport} />}
         </div>
         <Sidebar
           title={m.web_editor_inspector()}

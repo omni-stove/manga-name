@@ -14,6 +14,8 @@ import {
   memo,
   type PointerEvent as ReactPointerEvent,
   useCallback,
+  useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -33,7 +35,7 @@ import { PanelToolLayer } from './panel-tool-layer'
 import { pressurePath } from './pressure-stroke'
 import { SfxToolLayer } from './sfx-tool-layer'
 import { TurnLayer } from './turn-layer'
-import type { EditorCanvasProps, Selection } from './types'
+import type { CanvasViewport, EditorCanvasProps, Selection } from './types'
 import { useBreakoutTool } from './use-breakout-tool'
 import { useBubbleTool } from './use-bubble-tool'
 import { fillPoints, useFill } from './use-fill'
@@ -96,6 +98,7 @@ const IDLE_POINTER = { onPointerDown() {}, onPointerMove() {} }
  * `diagnosis` があり `layers.diagnosis` が立っていれば、視線経路、bubble chain、焦点ごとの診断ラベル、
  * ページ下の集計行と凡例を重ねる。そのとき焦点の素のラベルは診断ラベルに譲る。
  * `turn` があれば、めくりの直前のページの最後のコマに「めくり」、直後のページの最初のコマに「めくり後」の印を重ねる。
+ * ズームは `onViewportChange` で外に知らせ、受け取った `fit` と `zoomBy` で外からも変えられる。
  * `ghostPage` があれば、AI の提案で動く焦点とフキダシ、増えるベクトルを元の位置と提案の位置の両方で重ねる。
  * 作業用の色は `@manga/ui/tokens.css` の変数を参照するので、使う側でそれを読み込んでおく
  */
@@ -248,6 +251,12 @@ export function EditorCanvas(props: EditorCanvasProps) {
   })
   const generate = useCallback((panelId: ID) => onGenerateRef.current?.(panelId), [])
 
+  const zoom = zoomOf(view, base)
+  const { fit, zoomBy } = viewport
+  const reportViewport = useEffectEvent((v: CanvasViewport) => props.onViewportChange?.(v))
+  // base が変わると古い fit と zoomBy は何もしなくなるので、倍率が同じでも渡し直す
+  useEffect(() => reportViewport({ zoom, fit, zoomBy }), [zoom, fit, zoomBy])
+
   const openMenu = (at: ClientPoint) => {
     if (!props.onContextMenu) return
     // メニューを閉じたときにフォーカスがキャンバスへ戻り、続けて Delete や矢印キーが効くようにする
@@ -300,7 +309,7 @@ export function EditorCanvas(props: EditorCanvasProps) {
       height="100%"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: 選択要素のキー操作を受けるためキャンバスにフォーカスを置く
       tabIndex={0}
-      data-zoom={zoomOf(view, base).toFixed(3)}
+      data-zoom={zoom.toFixed(3)}
       style={{
         display: 'block',
         background: 'var(--surface-desk)',
@@ -2070,6 +2079,24 @@ if (import.meta.vitest) {
       const svg = await render()
       expect(viewBox(svg)).toEqual([base.x, base.y, base.w, base.h])
       expect(svg.getAttribute('data-zoom')).toBe('1.000')
+    })
+
+    test('reports the zoom and takes zoom and fit from outside', async () => {
+      const onViewportChange = vi.fn<(v: CanvasViewport) => void>()
+      const svg = await render({ onViewportChange })
+      layout(svg)
+      const latest = () => onViewportChange.mock.calls.at(-1)?.[0]
+      expect(latest()?.zoom).toBe(1)
+      act(() => latest()?.zoomBy(2))
+      expect(svg.getAttribute('data-zoom')).toBe('2.000')
+      expect(latest()?.zoom).toBeCloseTo(2)
+      // 中心を軸にするので、viewBox の中心は動かない
+      const [x, y, w, h] = viewBox(svg) as [number, number, number, number]
+      expect(x + w / 2).toBeCloseTo(base.x + base.w / 2)
+      expect(y + h / 2).toBeCloseTo(base.y + base.h / 2)
+      act(() => latest()?.fit())
+      expect(svg.getAttribute('data-zoom')).toBe('1.000')
+      expect(latest()?.zoom).toBe(1)
     })
 
     test('wheel zooms around the cursor', async () => {

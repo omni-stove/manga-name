@@ -54,6 +54,16 @@ export interface CanvasMenuRequest {
   fit(): void
 }
 
+/** キャンバスの今のズームと、外からズームを変える操作 */
+export interface CanvasViewport {
+  /** 全体表示を 1 とした倍率 */
+  zoom: number
+  /** ズームとパンを全体表示に戻す */
+  fit(): void
+  /** キャンバスの中心を動かさずに factor 倍ズームする。倍率の上下限で止まる */
+  zoomBy(factor: number): void
+}
+
 export interface EditorCanvasProps {
   page: Page
   settings: ProjectSettings
@@ -94,6 +104,8 @@ export interface EditorCanvasProps {
    * 要素の上なら、先にその要素を `onSelect` で選んでから呼ぶ
    */
   onContextMenu?(request: CanvasMenuRequest): void
+  /** マウント時とズームが変わるたびに呼ぶ。ズームの表示と、ボタンやキーからのズームに使う */
+  onViewportChange?(viewport: CanvasViewport): void
   /** はみ出し（Panel.breakout）を描いているコマ。クリックで頂点を置き、閉じると `onChange` に Patch を出す */
   breakoutPanelId?: ID | null
   /** はみ出しの多角形を閉じたか取り消したら呼ぶ。`breakoutPanelId` を外すのに使う */
