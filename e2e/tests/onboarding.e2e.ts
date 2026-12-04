@@ -17,6 +17,12 @@ async function expectStep(page: Page, step: number, text: string) {
   await expect(tip(page)).toContainText(text)
 }
 
+/** ナビのヘルプを開き、「はじめに」を選ぶ */
+async function openOnboarding(page: Page) {
+  await page.getByRole('button', { name: m.web_nav_help() }).click()
+  await page.getByRole('menuitem', { name: m.web_nav_onboarding() }).click()
+}
+
 /** `n` 番目のコマの、幅と高さに対する `fx`, `fy` の位置 */
 async function inPanel(page: Page, n: number, fx: number, fy: number) {
   const box = await page.locator('[data-panel-id]').nth(n).boundingBox()
@@ -126,14 +132,14 @@ test('「はじめに」は吹き出しのボタンか Esc で途中で終えら
   await page.getByRole('link', { name: m.web_project_list() }).click()
   await expect(page.getByText('途中でやめる作品')).toBeVisible()
 
-  await page.getByRole('link', { name: m.web_nav_onboarding() }).click()
+  await openOnboarding(page)
   await expect(page).toHaveURL(/\/new$/)
   await expectStep(page, 1, m.web_tour_project())
 })
 
-test('一覧からナビの「はじめに」を押しても案内が始まる', async ({ page }) => {
+test('一覧からナビのヘルプの「はじめに」を押しても案内が始まる', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('link', { name: m.web_nav_onboarding() }).click()
+  await openOnboarding(page)
   await expect(page).toHaveURL(/\/new$/)
   await expectStep(page, 1, m.web_tour_project())
 })
