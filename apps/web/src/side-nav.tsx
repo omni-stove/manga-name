@@ -1,7 +1,7 @@
 import { m } from '@manga/i18n'
-import { Button, IconButton, Typography, XStack, YStack } from '@manga/ui'
-import { Link, type LinkProps, useMatch } from '@tanstack/react-router'
-import { type ReactNode, useState } from 'react'
+import { Button, ContextMenu, IconButton, Typography, XStack, YStack } from '@manga/ui'
+import { Link, type LinkProps, useMatch, useNavigate } from '@tanstack/react-router'
+import { type FocusEvent, type ReactNode, useRef, useState } from 'react'
 import { useOpenedProject } from './settings-dialog'
 import styles from './side-nav.module.css'
 import type { WebProjectStore } from './store/project-store-types'
@@ -11,7 +11,7 @@ import { useStoredFlag } from './use-stored-flag'
 
 /**
  * 画面の左に縦に並べるナビゲーション。幅 767px 以下では画面の下にアイコンだけを横に並べたバーになる。プロジェクト一覧、開いているプロジェクトのエピソード・キャラクター・設定、
- * アプリ設定とアカウントを並べる。設定は画面を移らず、今の画面の上にダイアログで開く。既定はアイコンだけの細い帯に畳んでおき、上端のボタンで名前付きの幅に開く。
+ * ヘルプ、アプリ設定とアカウントを並べる。設定は画面を移らず、今の画面の上にダイアログで開く。既定はアイコンだけの細い帯に畳んでおき、上端のボタンで名前付きの幅に開く。
  * 開閉はブラウザに覚えておき、次に開いたときも同じ幅にする
  */
 export function SideNav() {
@@ -50,7 +50,6 @@ export function SideNav() {
           label={m.web_project_list()}
           guide="nav-projects"
         />
-        <NavItem to="/onboarding" icon={<SparkIcon />} label={m.web_nav_onboarding()} />
       </YStack>
       {opened && (
         <ProjectItems
@@ -61,6 +60,7 @@ export function SideNav() {
         />
       )}
       <YStack as="ul" gap={2} className={styles.footer}>
+        <HelpItem />
         <NavItem
           to="."
           search={(prev) => ({ ...prev, settings: 'app' })}
@@ -131,45 +131,104 @@ function NavItem({
   /** オンボーディングの案内が吹き出しを向けるときの目印 */
   guide?: string
 }) {
+  const tip = useTip(label)
+  return (
+    <li>
+      <Link {...link} className={styles.item} data-guide={guide} {...tip.handlers}>
+        {icon}
+        <span className={styles.label}>{label}</span>
+        {tip.element}
+      </Link>
+    </li>
+  )
+}
+
+/**
+ * ヘルプの入口。押すとメニューを開き、「はじめに」からオンボーディングの案内を始める。
+ * 案内は行き先の画面を持たず、移った先の画面に重ねて出すので、ナビの行き先の並びには置かない
+ */
+function HelpItem() {
+  const navigate = useNavigate()
+  const label = m.web_nav_help()
+  const tip = useTip(label)
+  const [menu, setMenu] = useState<{ x: number; y: number }>()
+  // 開いている間にこのボタンを押すと、メニューは外の押下として先に閉じる。続く click で開き直さないよう、押した時点で開いていたかを控える
+  const wasOpen = useRef(false)
+  return (
+    <li>
+      <button
+        type="button"
+        className={styles.item}
+        aria-haspopup="menu"
+        aria-expanded={menu !== undefined}
+        {...tip.handlers}
+        onPointerDown={() => {
+          wasOpen.current = menu !== undefined
+        }}
+        onClick={(e) => {
+          if (wasOpen.current) {
+            wasOpen.current = false
+            return
+          }
+          const { right, top } = e.currentTarget.getBoundingClientRect()
+          setMenu({ x: right, y: top })
+        }}
+      >
+        <HelpIcon />
+        <span className={styles.label}>{label}</span>
+        {tip.element}
+      </button>
+      {menu && (
+        <ContextMenu
+          label={label}
+          x={menu.x}
+          y={menu.y}
+          items={[
+            {
+              label: m.web_nav_onboarding(),
+              onSelect: () => void navigate({ to: '/onboarding' }),
+            },
+          ]}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
+    </li>
+  )
+}
+
+/** 畳んだナビで項目に乗ったとき、またはキーボードで移ったときに、横へ名前を出す */
+function useTip(label: string) {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [anchor, setAnchor] = useState<DOMRect>()
   const place = (target: HTMLElement) => setAnchor(target.getBoundingClientRect())
-  return (
-    <li>
-      <Link
-        {...link}
-        className={styles.item}
-        data-guide={guide}
-        onMouseEnter={(e) => {
-          place(e.currentTarget)
-          setHovered(true)
-        }}
-        onMouseLeave={() => setHovered(false)}
-        onFocus={(e) => {
-          // クリックでもフォーカスは移るので、キーボードで移ったときだけ出す。でないとマウスを離しても名前が残る
-          if (!e.currentTarget.matches(':focus-visible')) return
-          place(e.currentTarget)
-          setFocused(true)
-        }}
-        onBlur={() => setFocused(false)}
+  return {
+    handlers: {
+      onMouseEnter: (e: { currentTarget: HTMLElement }) => {
+        place(e.currentTarget)
+        setHovered(true)
+      },
+      onMouseLeave: () => setHovered(false),
+      onFocus: (e: FocusEvent<HTMLElement>) => {
+        // クリックでもフォーカスは移るので、キーボードで移ったときだけ出す。でないとマウスを離しても名前が残る
+        if (!e.currentTarget.matches(':focus-visible')) return
+        place(e.currentTarget)
+        setFocused(true)
+      },
+      onBlur: () => setFocused(false),
+    },
+    element: (hovered || focused) && anchor && (
+      // 名前は .label で読み上げられるので、吹き出しは読み上げから外す。
+      // ナビは縦にスクロールする箱で横にはみ出す分が切れるため、fixed で箱の外に出す
+      <span
+        aria-hidden
+        className={styles.tip}
+        style={{ top: anchor.top + anchor.height / 2, left: anchor.right }}
       >
-        {icon}
-        <span className={styles.label}>{label}</span>
-        {(hovered || focused) && anchor && (
-          // 名前は .label で読み上げられるので、吹き出しは読み上げから外す。
-          // ナビは縦にスクロールする箱で横にはみ出す分が切れるため、fixed で箱の外に出す
-          <span
-            aria-hidden
-            className={styles.tip}
-            style={{ top: anchor.top + anchor.height / 2, left: anchor.right }}
-          >
-            {label}
-          </span>
-        )}
-      </Link>
-    </li>
-  )
+        {label}
+      </span>
+    ),
+  }
 }
 
 /**
@@ -229,10 +288,10 @@ const GridIcon = () => (
   </Icon>
 )
 
-const SparkIcon = () => (
+const HelpIcon = () => (
   <Icon>
-    <path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z" />
-    <path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M9.6 9.5a2.5 2.5 0 0 1 4.8.9c0 1.6-2.4 2.1-2.4 3.6M12 17h.01" />
   </Icon>
 )
 

@@ -6,9 +6,7 @@ import { tour } from '../onboarding/tour'
  * 案内はこの画面ではなく、移った先の画面に重ねて出す
  */
 export const Route = createFileRoute('/onboarding')({
-  beforeLoad: async ({ context, preload }) => {
-    // ナビの「はじめに」に触れただけの先読みで、案内を始めない
-    if (preload) return
+  beforeLoad: async ({ context }) => {
     const projectId = tour.state.getState()?.projectId
     const project = projectId ? (await context.library.open(projectId))?.get() : undefined
     tour.resume(project)
