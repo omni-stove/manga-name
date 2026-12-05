@@ -27,13 +27,13 @@ import { useTourStep } from '../onboarding/tour-guide'
 import { abortable, PAGE_COUNT_GUIDES } from '../page-plan'
 import { appendPagesPatch, resolveTemplate } from '../project-ops'
 import { errorMessage } from '../route-error'
-import { FailureAlert } from '../sign-in'
 import {
   clearScriptDraft,
   isEmptyScriptDraft,
   loadScriptDraft,
   saveScriptDraft,
 } from '../script-draft-storage'
+import { FailureAlert } from '../sign-in'
 import { useProject } from '../use-project'
 import styles from './script-draft.module.css'
 
@@ -72,7 +72,8 @@ function ScriptDraftForm() {
   const { llmProvider } = Route.useRouteContext()
   const project = useProject(store)
   const navigate = useNavigate()
-  const touring = useTourStep(projectId) === 'draft'
+  // 案内の途中で手順が進んでも、案内として始めた部品は残さないままにするため、初回の値で固定する
+  const [touring] = useState(useTourStep(projectId) === 'draft')
   // 案内では例の脚本とページ数 1 を必ず使うので、残した内容は読まない
   const [restored] = useState(() => (touring ? undefined : loadScriptDraft(episodeId)))
   const [showRestored, setShowRestored] = useState(restored !== undefined)

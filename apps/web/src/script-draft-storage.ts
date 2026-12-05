@@ -56,7 +56,12 @@ if (import.meta.vitest) {
     pageCountText: '2',
     tone: '静か',
     plans: [
-      { note: '朝', script: 'A「おはよう」', cast: [], lines: [{ text: 'おはよう', shape: 'normal' }] },
+      {
+        note: '朝',
+        script: 'A「おはよう」',
+        cast: [],
+        lines: [{ text: 'おはよう', shape: 'normal' }],
+      },
       // 直している途中の空の欄も残す
       { note: '', script: '', cast: [], lines: [{ text: '', shape: 'normal' }] },
     ],
