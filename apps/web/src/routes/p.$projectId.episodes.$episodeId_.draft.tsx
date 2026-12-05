@@ -72,18 +72,19 @@ function ScriptDraftForm() {
   const { llmProvider } = Route.useRouteContext()
   const project = useProject(store)
   const navigate = useNavigate()
-  // 案内の途中で手順が進んでも、案内として始めた部品は残さないままにするため、初回の値で固定する
-  const [touring] = useState(useTourStep(projectId) === 'draft')
+  const touring = useTourStep(projectId) === 'draft'
+  // 案内の途中で手順が進んでも、案内として始めた部品は残さないままにするため、保存と読み戻しの判定だけ初回の値で固定する
+  const [touredAtMount] = useState(touring)
   // 案内では例の脚本とページ数 1 を必ず使うので、残した内容は読まない
-  const [restored] = useState(() => (touring ? undefined : loadScriptDraft(episodeId)))
+  const [restored] = useState(() => (touredAtMount ? undefined : loadScriptDraft(episodeId)))
   const [showRestored, setShowRestored] = useState(restored !== undefined)
   const [script, setScript] = useState(() =>
-    touring
+    touredAtMount
       ? m.web_tour_script({ name: project.characters[0]?.name ?? m.untitled() })
       : (restored?.script ?? ''),
   )
   const [pageCountText, setPageCountText] = useState(
-    touring ? '1' : (restored?.pageCountText ?? ''),
+    touredAtMount ? '1' : (restored?.pageCountText ?? ''),
   )
   const [tone, setTone] = useState(restored?.tone ?? '')
   const [template, setTemplate] = useTemplateChoice(project)
@@ -101,11 +102,11 @@ function ScriptDraftForm() {
   useEffect(() => () => running.current?.abort(), [])
 
   useEffect(() => {
-    if (touring) return
+    if (touredAtMount) return
     const draft = { script, pageCountText, tone, plans, planned }
     if (isEmptyScriptDraft(draft)) clearScriptDraft(episodeId)
     else saveScriptDraft(episodeId, draft)
-  }, [touring, episodeId, script, pageCountText, tone, plans, planned])
+  }, [touredAtMount, episodeId, script, pageCountText, tone, plans, planned])
 
   const backToEpisode = () =>
     navigate({ to: '/p/$projectId/episodes/$episodeId', params: { projectId, episodeId } })
