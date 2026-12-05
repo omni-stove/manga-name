@@ -61,3 +61,32 @@ test('ページ割りで流れと登場キャラとセリフを確かめて直�
   await pageLinks(page).nth(2).click()
   await expect(page.getByLabel(m.inspector_page_script())).toHaveValue(/光るものがあった/)
 })
+
+test('離れて戻るかリロードしても直したページ割りが続きから出て、破棄すると空の入力に戻る', async ({
+  page,
+}) => {
+  await importProject(page, FIXTURE_PROJECT)
+  await plan(page)
+  const flow = page.locator('[data-plan-page="2"]').getByLabel(m.web_draft_flow())
+  await flow.fill('E が足元の結晶に気づく。')
+
+  await page.goBack()
+  await page.getByRole('button', { name: m.web_draft_title() }).click()
+  await expect(page.getByText(m.web_draft_restored())).toBeVisible()
+  await expect(page.getByLabel(m.web_draft_script())).toHaveValue(SCRIPT)
+  await expect(page.getByLabel(m.web_draft_page_count())).toHaveValue('2')
+  await expect(page.getByLabel(m.web_draft_tone())).toHaveValue('静か')
+  await expect(flow).toHaveValue('E が足元の結晶に気づく。')
+
+  await page.reload()
+  await expect(page.getByText(m.web_draft_restored())).toBeVisible()
+  await expect(flow).toHaveValue('E が足元の結晶に気づく。')
+
+  await page.getByRole('button', { name: m.web_draft_discard() }).click()
+  await expect(page.getByText(m.web_draft_restored())).toHaveCount(0)
+  await expect(page.getByLabel(m.web_draft_script())).toHaveValue('')
+  await page.reload()
+  await expect(page.getByRole('heading', { name: m.web_draft_title() })).toBeVisible()
+  await expect(page.getByLabel(m.web_draft_script())).toHaveValue('')
+  await expect(page.getByText(m.web_draft_restored())).toHaveCount(0)
+})

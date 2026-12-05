@@ -117,6 +117,24 @@ export const NameDraftSchema = z.array(
   }),
 )
 
+/**
+ * 「脚本から下書き」で入れている途中の内容。脚本、ページ数の欄の文字列、トーン、直している途中のページ割りと、
+ * ページ割りを作ったときの脚本とページ数を持つ。流れ、脚本、セリフは入力の途中で空になるので、空も通す
+ */
+export const ScriptDraftSchema = z.object({
+  script: z.string(),
+  pageCountText: z.string(),
+  tone: z.string(),
+  plans: z.array(
+    PagePlanSchema.extend({
+      note: z.string(),
+      script: z.string(),
+      lines: z.array(PlanLineSchema.extend({ text: z.string() })),
+    }),
+  ),
+  planned: z.object({ script: z.string(), pageCount: z.number().optional() }).optional(),
+})
+
 /** コマ割りの提案の 1 コマ。ネームの同じ位置のコマに枠を与える */
 export const SuggestedPanelSchema = z.object({
   /** 行の中での幅の比。行のコマの width の和で割って幅にする */
@@ -155,6 +173,7 @@ export type PagePlan = z.infer<typeof PagePlanSchema>
 export type PagePlanResponse = z.infer<typeof PagePlanResponseSchema>
 export type NamePanel = z.infer<typeof NamePanelSchema>
 export type NameDraftResponse = z.infer<typeof NameDraftResponseSchema>
+export type ScriptDraft = z.infer<typeof ScriptDraftSchema>
 export type SuggestedPanel = z.infer<typeof SuggestedPanelSchema>
 export type SuggestedRow = z.infer<typeof SuggestedRowSchema>
 export type LayoutOption = z.infer<typeof LayoutOptionSchema>

@@ -436,6 +436,7 @@
   "web_draft_summary": "{pages} ページ / セリフ {lines}",
   "web_draft_add_pages": "{count} ページを追加",
   "web_draft_discard": "破棄",
+  "web_draft_restored": "前回の続きを表示しています",
   "web_draft_page_count_mismatch": "{requested} ページの指定に対して {planned} ページの割り振りです。合わなければ作り直してください",
   "web_draft_missing_lines": "脚本のセリフ {count} 個がどのページにも入っていません",
   "web_draft_missing_line": "「{line}」",

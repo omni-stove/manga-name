@@ -28,6 +28,12 @@ import { abortable, PAGE_COUNT_GUIDES } from '../page-plan'
 import { appendPagesPatch, resolveTemplate } from '../project-ops'
 import { errorMessage } from '../route-error'
 import { FailureAlert } from '../sign-in'
+import {
+  clearScriptDraft,
+  isEmptyScriptDraft,
+  loadScriptDraft,
+  saveScriptDraft,
+} from '../script-draft-storage'
 import { useProject } from '../use-project'
 import styles from './script-draft.module.css'
 
@@ -49,29 +55,56 @@ type Phase =
  * どのページにも入っていないものは一覧で知らせる。確かめた割り振りはテンプレート（登録したコマ割りも選べる）のページにし、
  * セリフはコマのフキダシにして、エピソードの末尾に `source: 'ai'` の 1 回の applyPatch で足す。
  * ページを離れると進行中の要求を abort し、後から届いた応答は捨てる。
- * オンボーディングの案内では、登録したキャラクターを話し手にした例の脚本を入れ、ページ数を 1 に決めておく
+ * 脚本、ページ数、トーン、ページ割りは話ごとにこのブラウザへ残し、離れたりリロードしたりして開き直すと続きから出す。
+ * 残すのはページを足すか「破棄」を押すまでで、生成中と失敗は残さず、入力かページ割りの段から戻す。
+ * オンボーディングの案内では、残した内容を読まず残しもせず、登録したキャラクターを話し手にした例の脚本を入れ、
+ * ページ数を 1 に決めておく
  */
 function ScriptDraft() {
+  const { episodeId } = Route.useParams()
+  // 話を移っても同じ部品が使い回されると、前の話の入力が次の話の下書きとして残ってしまう
+  return <ScriptDraftForm key={episodeId} />
+}
+
+function ScriptDraftForm() {
   const { projectId, episodeId } = Route.useParams()
   const { store } = projectRoute.useLoaderData()
   const { llmProvider } = Route.useRouteContext()
   const project = useProject(store)
   const navigate = useNavigate()
   const touring = useTourStep(projectId) === 'draft'
+  // 案内では例の脚本とページ数 1 を必ず使うので、残した内容は読まない
+  const [restored] = useState(() => (touring ? undefined : loadScriptDraft(episodeId)))
+  const [showRestored, setShowRestored] = useState(restored !== undefined)
   const [script, setScript] = useState(() =>
-    touring ? m.web_tour_script({ name: project.characters[0]?.name ?? m.untitled() }) : '',
+    touring
+      ? m.web_tour_script({ name: project.characters[0]?.name ?? m.untitled() })
+      : (restored?.script ?? ''),
   )
-  const [pageCountText, setPageCountText] = useState(touring ? '1' : '')
-  const [tone, setTone] = useState('')
+  const [pageCountText, setPageCountText] = useState(
+    touring ? '1' : (restored?.pageCountText ?? ''),
+  )
+  const [tone, setTone] = useState(restored?.tone ?? '')
   const [template, setTemplate] = useTemplateChoice(project)
-  const [phase, setPhase] = useState<Phase>({ kind: 'input' })
-  const [plans, setPlans] = useState<PagePlan[]>([])
+  const [plans, setPlans] = useState<PagePlan[]>(restored?.plans ?? [])
+  const [phase, setPhase] = useState<Phase>(
+    restored && restored.plans.length > 0 ? { kind: 'plan' } : { kind: 'input' },
+  )
   /** ページ割りを作ったときの脚本とページ数。後から脚本の欄を直しても、抜けの比べ先は変えない */
-  const [planned, setPlanned] = useState<{ script: string; pageCount?: number }>()
+  const [planned, setPlanned] = useState<{ script: string; pageCount?: number } | undefined>(
+    restored?.planned,
+  )
   const [addError, setAddError] = useState<string>()
   const running = useRef<AbortController | null>(null)
 
   useEffect(() => () => running.current?.abort(), [])
+
+  useEffect(() => {
+    if (touring) return
+    const draft = { script, pageCountText, tone, plans, planned }
+    if (isEmptyScriptDraft(draft)) clearScriptDraft(episodeId)
+    else saveScriptDraft(episodeId, draft)
+  }, [touring, episodeId, script, pageCountText, tone, plans, planned])
 
   const backToEpisode = () =>
     navigate({ to: '/p/$projectId/episodes/$episodeId', params: { projectId, episodeId } })
@@ -116,6 +149,7 @@ function ScriptDraft() {
         source: 'ai',
         label: m.web_draft_title(),
       })
+      clearScriptDraft(episodeId)
       void backToEpisode()
     } catch (e) {
       setAddError(errorMessage(e))
@@ -126,6 +160,13 @@ function ScriptDraft() {
     setPlans([])
     setPlanned(undefined)
     setPhase({ kind: 'input' })
+    setShowRestored(false)
+    // 案内を進めるには例の脚本とページ数 1 が要るので、案内中はページ割りだけを消す
+    if (touring) return
+    setScript('')
+    setPageCountText('')
+    setTone('')
+    clearScriptDraft(episodeId)
   }
 
   const isRunning = phase.kind === 'planning'
@@ -137,6 +178,11 @@ function ScriptDraft() {
       <Typography as="h1" variant="heading">
         {m.web_draft_title()}
       </Typography>
+      {showRestored && (
+        <Typography tone="muted" role="status">
+          {m.web_draft_restored()}
+        </Typography>
+      )}
       <div className={styles.layout} data-guide="draft-plan">
         <YStack
           as="form"
