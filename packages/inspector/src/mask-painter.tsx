@@ -223,7 +223,11 @@ export function MaskPainter({ src, onConfirm, onCancel }: MaskPainterProps) {
                 dispatch({
                   type: 'start',
                   pointerId: e.pointerId,
-                  stroke: { erase: tool === 'eraser', radius: (brush / 2) * scale, points: [point] },
+                  stroke: {
+                    erase: tool === 'eraser',
+                    radius: (brush / 2) * scale,
+                    points: [point],
+                  },
                 })
               }}
               onPointerMove={pointerMove}

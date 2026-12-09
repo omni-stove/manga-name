@@ -50,7 +50,11 @@ async function deflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayB
 }
 
 /** width × height の行優先の 0 / 1 を、1 を白、0 を黒にした PNG の Blob にする */
-export async function encodeMaskPng(width: number, height: number, bits: Uint8Array): Promise<Blob> {
+export async function encodeMaskPng(
+  width: number,
+  height: number,
+  bits: Uint8Array,
+): Promise<Blob> {
   if (bits.length !== width * height) throw new Error('bits does not match width * height')
   const raw = new Uint8Array((width + 1) * height)
   for (let y = 0; y < height; y++) {

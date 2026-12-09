@@ -204,9 +204,7 @@ if (import.meta.vitest) {
         height: 1,
         data: new Uint8ClampedArray([200, 200, 200, 255, 60, 60, 60, 255]),
       }
-      expect([...scaleMaskNearest(gray, 2, 1).data]).toEqual([
-        255, 255, 255, 255, 0, 0, 0, 255,
-      ])
+      expect([...scaleMaskNearest(gray, 2, 1).data]).toEqual([255, 255, 255, 255, 0, 0, 0, 255])
     })
   })
 

@@ -42,9 +42,7 @@ function stampSegment(
     for (let x = minX; x <= maxX; x++) {
       const px = x + 0.5
       const t =
-        length2 === 0
-          ? 0
-          : Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / length2))
+        length2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / length2))
       const ex = a.x + t * dx - px
       const ey = a.y + t * dy - py
       if (ex * ex + ey * ey <= r2) bits[y * width + x] = value
