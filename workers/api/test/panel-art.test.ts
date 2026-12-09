@@ -149,7 +149,8 @@ describe('POST /v1/ai/panel-art', () => {
       expect(res.status).toBe(200)
       expect(seen).toHaveLength(1)
       expect(seen[0]?.previous?.instruction).toBe('目を大きく')
-      expect(new Uint8Array(await (seen[0]?.previous?.mask as Blob).arrayBuffer())).toEqual(
+      const sentMask = seen[0]?.previous?.mask as Blob
+      expect(new Uint8Array(await sentMask.arrayBuffer())).toEqual(
         new Uint8Array(await mask.arrayBuffer()),
       )
     })
@@ -166,10 +167,7 @@ describe('POST /v1/ai/panel-art', () => {
       ['without the previous image', { mask: pngOf(4, 3), instruction: 'x' }],
       ['without previous.instruction', { mask: pngOf(4, 3), previous: pngOf(4, 3) }],
       ['of another size', { mask: pngOf(4, 4), previous: pngOf(4, 3), instruction: 'x' }],
-      [
-        'that is not a PNG',
-        { mask: new Blob(['m']), previous: pngOf(4, 3), instruction: 'x' },
-      ],
+      ['that is not a PNG', { mask: new Blob(['m']), previous: pngOf(4, 3), instruction: 'x' }],
     ])('400 for a mask %s, and nothing is recorded', async (_, parts) => {
       const { app, seen } = recordingApp()
       const res = await send(app, maskBody(parts))
