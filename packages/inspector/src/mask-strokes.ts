@@ -50,6 +50,18 @@ function stampSegment(
   }
 }
 
+/** stroke 1 本を bits（width × height の行優先）へ重ねる。塗りなら 1、消しなら 0 にする */
+export function stampStroke(bits: Uint8Array, width: number, height: number, stroke: Stroke) {
+  const value = stroke.erase ? 0 : 1
+  const [first, ...rest] = stroke.points
+  if (!first) return
+  let prev = first
+  for (const p of rest.length > 0 ? rest : [first]) {
+    stampSegment(bits, width, height, prev, p, stroke.radius, value)
+    prev = p
+  }
+}
+
 /** strokes を順に重ね、塗った画素を 1、消した画素と塗っていない画素を 0 にした width × height の行優先の列 */
 export function rasterizeStrokes(
   strokes: readonly Stroke[],
@@ -57,16 +69,7 @@ export function rasterizeStrokes(
   height: number,
 ): Uint8Array {
   const bits = new Uint8Array(width * height)
-  for (const stroke of strokes) {
-    const value = stroke.erase ? 0 : 1
-    const [first, ...rest] = stroke.points
-    if (!first) continue
-    let prev = first
-    for (const p of rest.length > 0 ? rest : [first]) {
-      stampSegment(bits, width, height, prev, p, stroke.radius, value)
-      prev = p
-    }
-  }
+  for (const stroke of strokes) stampStroke(bits, width, height, stroke)
   return bits
 }
 
@@ -102,7 +105,16 @@ if (import.meta.vitest) {
 
   test('clips strokes that run off the picture', () => {
     const bits = rasterizeStrokes(
-      [{ erase: false, radius: 3, points: [{ x: -5, y: -5 }, { x: 1, y: 1 }] }],
+      [
+        {
+          erase: false,
+          radius: 3,
+          points: [
+            { x: -5, y: -5 },
+            { x: 1, y: 1 },
+          ],
+        },
+      ],
       4,
       4,
     )

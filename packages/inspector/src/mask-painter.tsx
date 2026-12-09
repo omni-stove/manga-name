@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { m } from '@manga/i18n'
 import { Button, Dialog, Field, SegmentedControl, Typography } from '@manga/ui'
-import { type PointerEvent, useId, useMemo, useReducer, useState } from 'react'
+import { type PointerEvent, useId, useReducer, useState } from 'react'
 import styles from './mask-painter.module.css'
 import { encodeMaskPng } from './mask-png'
-import { type Point, rasterizeStrokes, type Stroke, strokePath } from './mask-strokes'
+import { type Point, type Stroke, stampStroke, strokePath } from './mask-strokes'
 import type { MaskPainterProps } from './types'
 
 type Tool = 'brush' | 'eraser'
@@ -14,10 +14,16 @@ const BRUSH_MIN = 4
 const BRUSH_MAX = 120
 const BRUSH_DEFAULT = 32
 
-interface PaintState {
+/** 塗りの結果。bits は絵の画素ごとの 0/1 で、何も塗っていなければ null */
+interface Snapshot {
   strokes: Stroke[]
-  /** Undo で戻る先。なぞり 1 回と「全部消す」1 回ごとに、その前の strokes を積む */
-  past: Stroke[][]
+  bits: Uint8Array | null
+  painted: boolean
+}
+
+interface PaintState extends Snapshot {
+  /** Undo で戻る先。なぞり 1 回と「全部消す」1 回ごとに、その前の結果を積む */
+  past: Snapshot[]
   /** なぞっている最中のもの。同時に置いた別の指は無視する */
   drawing: { pointerId: number; stroke: Stroke } | null
 }
@@ -25,11 +31,11 @@ interface PaintState {
 type PaintAction =
   | { type: 'start'; pointerId: number; stroke: Stroke }
   | { type: 'move'; pointerId: number; point: Point }
-  | { type: 'end'; pointerId: number }
+  | { type: 'end'; pointerId: number; size: Size }
   | { type: 'undo' }
   | { type: 'clear' }
 
-const INITIAL: PaintState = { strokes: [], past: [], drawing: null }
+const INITIAL: PaintState = { strokes: [], bits: null, painted: false, past: [], drawing: null }
 
 /**
  * 塗りの履歴を進める。pointermove は描画を待たずに続けて届くので、
@@ -48,21 +54,35 @@ function paint(state: PaintState, action: PaintAction): PaintState {
       const points = [...drawing.stroke.points, action.point]
       return { ...state, drawing: { ...drawing, stroke: { ...drawing.stroke, points } } }
     }
-    case 'end':
+    case 'end': {
       if (state.drawing?.pointerId !== action.pointerId) return state
+      const { stroke } = state.drawing
+      const { width, height } = action.size
+      // 毎回全部を塗り直さず、前の結果に新しいなぞりだけを重ねる
+      const bits = state.bits ? state.bits.slice() : new Uint8Array(width * height)
+      stampStroke(bits, width, height, stroke)
       return {
-        strokes: [...state.strokes, state.drawing.stroke],
-        past: [...state.past, state.strokes],
+        strokes: [...state.strokes, stroke],
+        bits,
+        painted: bits.includes(1),
+        past: [...state.past, { strokes: state.strokes, bits: state.bits, painted: state.painted }],
         drawing: null,
       }
+    }
     case 'undo': {
       const previous = state.past.at(-1)
       if (!previous) return state
-      return { strokes: previous, past: state.past.slice(0, -1), drawing: null }
+      return { ...previous, past: state.past.slice(0, -1), drawing: null }
     }
     case 'clear':
       if (state.strokes.length === 0) return state
-      return { strokes: [], past: [...state.past, state.strokes], drawing: null }
+      return {
+        strokes: [],
+        bits: null,
+        painted: false,
+        past: [...state.past, { strokes: state.strokes, bits: state.bits, painted: state.painted }],
+        drawing: null,
+      }
   }
 }
 
@@ -104,11 +124,7 @@ export function MaskPainter({ src, onConfirm, onCancel }: MaskPainterProps) {
   const [encoding, setEncoding] = useState(false)
   const [encodeFailed, setEncodeFailed] = useState(false)
 
-  const bits = useMemo(
-    () => (size ? rasterizeStrokes(state.strokes, size.width, size.height) : null),
-    [state.strokes, size],
-  )
-  const painted = bits?.includes(1) ?? false
+  const { bits, painted } = state
   const shown = state.drawing ? [...state.strokes, state.drawing.stroke] : state.strokes
 
   const confirm = () => {
@@ -136,7 +152,7 @@ export function MaskPainter({ src, onConfirm, onCancel }: MaskPainterProps) {
 
   const pointerEnd = (e: PointerEvent<SVGSVGElement>) => {
     if (size) dispatch({ type: 'move', pointerId: e.pointerId, point: locate(e, size).point })
-    dispatch({ type: 'end', pointerId: e.pointerId })
+    if (size) dispatch({ type: 'end', pointerId: e.pointerId, size })
   }
 
   return (
@@ -232,7 +248,7 @@ export function MaskPainter({ src, onConfirm, onCancel }: MaskPainterProps) {
               }}
               onPointerMove={pointerMove}
               onPointerUp={pointerEnd}
-              onPointerCancel={(e) => dispatch({ type: 'end', pointerId: e.pointerId })}
+              onPointerCancel={(e) => dispatch({ type: 'end', pointerId: e.pointerId, size })}
               onPointerLeave={() => setHover(null)}
             >
               <defs>
@@ -281,11 +297,7 @@ export function MaskPainter({ src, onConfirm, onCancel }: MaskPainterProps) {
           {m.inspector_load_failed()}
         </Typography>
       ) : (
-        <Typography
-          tone={painted ? 'default' : 'muted'}
-          className={styles.status}
-          role="status"
-        >
+        <Typography tone={painted ? 'default' : 'muted'} className={styles.status} role="status">
           {painted ? m.inspector_mask_painted() : m.inspector_mask_empty()}
         </Typography>
       )}
@@ -490,9 +502,10 @@ if (import.meta.vitest) {
 
     test('ignores moves and ends from a pointer that is not drawing', () => {
       const started = paint(INITIAL, { type: 'start', pointerId: 1, stroke: dot(0) })
+      const size = { width: 4, height: 4 }
       expect(paint(started, { type: 'move', pointerId: 2, point: { x: 5, y: 5 } })).toBe(started)
-      expect(paint(started, { type: 'end', pointerId: 2 })).toBe(started)
-      expect(paint(INITIAL, { type: 'end', pointerId: 1 })).toBe(INITIAL)
+      expect(paint(started, { type: 'end', pointerId: 2, size })).toBe(started)
+      expect(paint(INITIAL, { type: 'end', pointerId: 1, size })).toBe(INITIAL)
     })
 
     test('does not add the same point twice in a row', () => {
