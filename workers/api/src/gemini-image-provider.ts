@@ -1,7 +1,7 @@
 import { findPanel, type ImageProvider, type PanelArtRequest, prompts } from '@manga/ai'
 import { type Character, pageSizeOf } from '@manga/schema'
 
-const GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1'
+const GEMINI_IMAGE_MODEL = 'gemini-nano-banana-3'
 
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_IMAGE_MODEL}:generateContent`
 
@@ -17,6 +17,10 @@ const ASPECT_RATIOS = [
   [9, 16],
   [16, 9],
   [21, 9],
+  [1, 4],
+  [4, 1],
+  [1, 8],
+  [8, 1],
 ] as const
 
 export interface GeminiImageProviderOptions {
@@ -96,7 +100,7 @@ async function characterParts(
 }
 
 /**
- * Gemini `gemini-nano-banana-2.1` の generateContent で 1K の画像を 1 枚生成する ImageProvider。
+ * Gemini `gemini-nano-banana-3` の generateContent で 1K の画像を 1 枚生成する ImageProvider。
  * コマの parts は配置図、参照画像、キャラ参照（直前のテキスト part にキャラ名）、前回の絵、プロンプトの順。比はコマの実寸に最も近いもの。
  * ページの parts は前回の絵が無いほかは同じで、比は判型に最も近いもの。キャラ参照はどちらも先頭の 4 人まで。
  * キャラの参照画像の parts はプロンプトだけで、比は 3:4。
