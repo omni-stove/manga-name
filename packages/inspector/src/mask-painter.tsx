@@ -4,7 +4,13 @@ import { Button, Dialog, Field, SegmentedControl, Typography } from '@manga/ui'
 import { type PointerEvent, useId, useReducer, useState } from 'react'
 import styles from './mask-painter.module.css'
 import { encodeMaskPng } from './mask-png'
-import { type Point, type Stroke, stampStroke, strokePath } from './mask-strokes'
+import {
+  type Point,
+  rasterizeStrokes,
+  type Stroke,
+  stampStroke,
+  strokePath,
+} from './mask-strokes'
 import type { MaskPainterProps } from './types'
 
 type Tool = 'brush' | 'eraser'
@@ -22,8 +28,10 @@ interface Snapshot {
 }
 
 interface PaintState extends Snapshot {
-  /** Undo で戻る先。なぞり 1 回と「全部消す」1 回ごとに、その前の結果を積む */
-  past: Snapshot[]
+  /** Undo で戻る先のなぞり。bits は原寸で大きいので積まず、戻すときに塗り直す */
+  past: Stroke[][]
+  /** bits の寸法。最初のなぞりを確定したときに決まる */
+  size: Size | null
   /** なぞっている最中のもの。同時に置いた別の指は無視する */
   drawing: { pointerId: number; stroke: Stroke } | null
 }
@@ -35,7 +43,11 @@ type PaintAction =
   | { type: 'undo' }
   | { type: 'clear' }
 
-const INITIAL: PaintState = { strokes: [], bits: null, painted: false, past: [], drawing: null }
+const INITIAL: PaintState = { strokes: [], bits: null, painted: false,
+  past: [],
+  size: null,
+  drawing: null,
+}
 
 /**
  * 塗りの履歴を進める。pointermove は描画を待たずに続けて届くので、
@@ -65,14 +77,24 @@ function paint(state: PaintState, action: PaintAction): PaintState {
         strokes: [...state.strokes, stroke],
         bits,
         painted: bits.includes(1),
-        past: [...state.past, { strokes: state.strokes, bits: state.bits, painted: state.painted }],
+        past: [...state.past, state.strokes],
+        size: action.size,
         drawing: null,
       }
     }
     case 'undo': {
       const previous = state.past.at(-1)
-      if (!previous) return state
-      return { ...previous, past: state.past.slice(0, -1), drawing: null }
+      const { size } = state
+      if (!previous || !size) return state
+      const bits = previous.length > 0 ? rasterizeStrokes(previous, size.width, size.height) : null
+      return {
+        strokes: previous,
+        bits,
+        painted: bits?.includes(1) ?? false,
+        past: state.past.slice(0, -1),
+        size,
+        drawing: null,
+      }
     }
     case 'clear':
       if (state.strokes.length === 0) return state
@@ -80,7 +102,8 @@ function paint(state: PaintState, action: PaintAction): PaintState {
         strokes: [],
         bits: null,
         painted: false,
-        past: [...state.past, { strokes: state.strokes, bits: state.bits, painted: state.painted }],
+        past: [...state.past, state.strokes],
+        size: state.size,
         drawing: null,
       }
   }
@@ -424,9 +447,7 @@ if (import.meta.vitest) {
         [15, 5],
       ])
       expect(confirmButton(container).disabled).toBe(true)
-      expect(container.querySelector('[role="status"]')?.textContent).toBe(
-        m.inspector_mask_empty(),
-      )
+      expect(container.querySelector('[role="status"]')?.textContent).toBe(m.inspector_mask_empty())
     })
 
     test('nothing painted means the confirm button cannot be pressed', async () => {
