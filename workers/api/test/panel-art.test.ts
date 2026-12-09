@@ -88,6 +88,95 @@ describe('POST /v1/ai/panel-art', () => {
     expect(res.status).toBe(400)
   })
 
+  describe('mask', () => {
+    /** シグネチャと IHDR だけの PNG。サーバは IHDR の寸法しか見ない */
+    const pngOf = (width: number, height: number) => {
+      const bytes = new Uint8Array(33)
+      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      const view = new DataView(bytes.buffer)
+      view.setUint32(8, 13)
+      view.setUint32(12, 0x49484452)
+      view.setUint32(16, width)
+      view.setUint32(20, height)
+      return new Blob([bytes], { type: 'image/png' })
+    }
+    const recordingApp = () => {
+      const fake = createFakeImageProvider()
+      const seen: Parameters<ImageProvider['generatePanelArt']>[0][] = []
+      const app = createApp({
+        imageProvider: () => ({
+          ...fake,
+          async generatePanelArt(req) {
+            seen.push(req)
+            return fake.generatePanelArt(req)
+          },
+        }),
+      })
+      return { app, seen }
+    }
+    const maskBody = (parts: { previous?: Blob; mask?: Blob; instruction?: string }) => {
+      const form = new FormData()
+      form.set(
+        'json',
+        JSON.stringify({
+          project: { settings, characters },
+          page,
+          panelId: panel.id,
+          ...(parts.instruction !== undefined && {
+            previous: { instruction: parts.instruction },
+          }),
+        }),
+      )
+      form.set('layout', new Blob(['layout'], { type: 'image/png' }), 'layout.png')
+      if (parts.previous) form.set('previous', parts.previous, 'previous.png')
+      if (parts.mask) form.set('mask', parts.mask, 'mask.png')
+      return form
+    }
+    const send = (app: ReturnType<typeof createApp>, form: FormData) =>
+      app.request(
+        '/v1/ai/panel-art',
+        { method: 'POST', headers: { [DEBUG_USER_HEADER]: 'alice' }, body: form },
+        env,
+      )
+
+    test('puts the mask into previous with the art and the instruction', async () => {
+      const { app, seen } = recordingApp()
+      const mask = pngOf(4, 3)
+      const res = await send(
+        app,
+        maskBody({ previous: pngOf(4, 3), mask, instruction: '目を大きく' }),
+      )
+      expect(res.status).toBe(200)
+      expect(seen).toHaveLength(1)
+      expect(seen[0]?.previous?.instruction).toBe('目を大きく')
+      const sentMask = seen[0]?.previous?.mask as Blob
+      expect(new Uint8Array(await sentMask.arrayBuffer())).toEqual(
+        new Uint8Array(await mask.arrayBuffer()),
+      )
+    })
+
+    test('leaves the mask out of previous when none is sent', async () => {
+      const { app, seen } = recordingApp()
+      const res = await send(app, maskBody({ previous: pngOf(4, 3), instruction: 'x' }))
+      expect(res.status).toBe(200)
+      expect(seen[0]?.previous).not.toHaveProperty('mask')
+    })
+
+    test.each([
+      ['without previous', { mask: pngOf(4, 3) }],
+      ['without the previous image', { mask: pngOf(4, 3), instruction: 'x' }],
+      ['without previous.instruction', { mask: pngOf(4, 3), previous: pngOf(4, 3) }],
+      ['of another size', { mask: pngOf(4, 4), previous: pngOf(4, 3), instruction: 'x' }],
+      ['that is not a PNG', { mask: new Blob(['m']), previous: pngOf(4, 3), instruction: 'x' }],
+    ])('400 for a mask %s, and nothing is recorded', async (_, parts) => {
+      const { app, seen } = recordingApp()
+      const res = await send(app, maskBody(parts))
+      expect(res.status).toBe(400)
+      expect(seen).toHaveLength(0)
+      expect((await usageRows()).results).toHaveLength(0)
+    })
+  })
+
   test('retries once on an invalid image, then succeeds', async () => {
     const good = createFakeImageProvider()
     let calls = 0

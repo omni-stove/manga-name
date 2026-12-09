@@ -35,7 +35,7 @@ import { requireAllowedCountry } from './geo'
 import { createMeApp } from './me'
 import { createInviteApp } from './members'
 import { allowedOrigins } from './origins'
-import { isDecodablePng } from './png'
+import { isDecodablePng, pngSize } from './png'
 import { createProjectsApp } from './projects'
 import {
   countMonthlyGenerations,
@@ -207,6 +207,26 @@ function dropUnknownActing(
 const isFile = (v: unknown): v is File => typeof v !== 'string' && v !== null && v !== undefined
 
 /**
+ * マスク編集の前の絵とマスクが、どちらも PNG で同じ寸法かを確かめる。違えば invalid_request を throw する。
+ * 寸法の違うマスクは塗った範囲が元の絵のどこに当たるか決まらず、生成を 1 回分無駄にするため、プロバイダへ渡す前に断る
+ */
+async function assertSameSizePng(art: Blob, mask: Blob): Promise<void> {
+  const [artSize, maskSize] = await Promise.all(
+    [art, mask].map(async (b) => pngSize(new Uint8Array(await b.arrayBuffer()))),
+  )
+  if (!artSize || !maskSize) {
+    throw new ApiException('invalid_request', {
+      detail: 'previous image and mask must be PNG',
+    })
+  }
+  if (artSize.width !== maskSize.width || artSize.height !== maskSize.height) {
+    throw new ApiException('invalid_request', {
+      detail: 'mask must have the same size as the previous image',
+    })
+  }
+}
+
+/**
  * 画像生成の multipart を読む。json 部を schema で検証し、layout と reference と character_<id> を取り出す。
  * 欠けや不正は invalid_request を throw する
  */
@@ -347,18 +367,26 @@ export function createApp(options: AppOptions = {}) {
     const { form, json, ...images } = await readImageForm(c, PanelArtJsonSchema)
     const { previous, ...rest } = json
     const previousArt = form.get('previous')
+    const maskEntry = form.get('mask')
+    const mask = isFile(maskEntry) ? maskEntry : undefined
     if (previous && !isFile(previousArt)) {
       throw new ApiException('invalid_request', {
         detail: 'previous image is required with previous.instruction',
       })
     }
+    if (mask && !(previous && isFile(previousArt))) {
+      throw new ApiException('invalid_request', {
+        detail: 'mask requires previous.instruction and the previous image',
+      })
+    }
+    if (mask && isFile(previousArt)) await assertSameSizePng(previousArt, mask)
     return respondImage(c, 'panel-art', (provider) =>
       provider.generatePanelArt({
         ...rest,
         ...images,
         previous:
           previous && isFile(previousArt)
-            ? { art: previousArt, instruction: previous.instruction }
+            ? { art: previousArt, instruction: previous.instruction, ...(mask && { mask }) }
             : undefined,
       }),
     )

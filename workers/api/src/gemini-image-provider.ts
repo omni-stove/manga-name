@@ -29,7 +29,15 @@ export interface GeminiImageProviderOptions {
   toPng(image: Blob): Promise<Blob>
 }
 
-type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
+/** マスク編集で画像の part が何であるかを示す。BASE_IMAGE が描き直す元の絵、MASK が白い所を描き直す範囲 */
+type ReferenceType = 'BASE_IMAGE' | 'MASK'
+
+type Part =
+  | { text: string }
+  | {
+      inlineData: { mimeType: string; data: string }
+      imageMetadata?: { referenceType: ReferenceType }
+    }
 
 interface GenerateContentResponse {
   candidates?: { content?: { parts?: { inlineData?: { mimeType?: string; data?: string } }[] } }[]
@@ -66,12 +74,13 @@ function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
-async function imagePart(blob: Blob): Promise<Part> {
+async function imagePart(blob: Blob, referenceType?: ReferenceType): Promise<Part> {
   return {
     inlineData: {
       mimeType: blob.type || 'image/png',
       data: base64(new Uint8Array(await blob.arrayBuffer())),
     },
+    ...(referenceType && { imageMetadata: { referenceType } }),
   }
 }
 
@@ -101,14 +110,16 @@ async function characterParts(
 
 /**
  * Gemini `gemini-nano-banana-3` の generateContent で 1K の画像を 1 枚生成する ImageProvider。
- * コマの parts は配置図、参照画像、キャラ参照（直前のテキスト part にキャラ名）、前回の絵、プロンプトの順。比はコマの実寸に最も近いもの。
+ * コマの parts は配置図、参照画像、キャラ参照（直前のテキスト part にキャラ名）、前回の絵、マスク、プロンプトの順。比はコマの実寸に最も近いもの。
+ * マスクがあればマスク編集にし、前回の絵に BASE_IMAGE、マスクに MASK の imageMetadata.referenceType を付け、比は送らない。
  * ページの parts は前回の絵が無いほかは同じで、比は判型に最も近いもの。キャラ参照はどちらも先頭の 4 人まで。
  * キャラの参照画像の parts はプロンプトだけで、比は 3:4。
  * negative は「avoid: 」としてプロンプトの末尾に足し、足した後の文を prompt として返す。
  * 応答の画像が PNG でなければ toPng で変換する。画像が無ければ空の Blob を返し、PNG かどうかの判定と再試行は呼び出し側に任せる。HTTP エラーは status だけを載せて throw する。
  */
 export function createGeminiImageProvider(opts: GeminiImageProviderOptions): ImageProvider {
-  const generate = async (parts: Part[], aspectRatio: string, prompt: string) => {
+  /** aspectRatio が undefined なら送らず、比を BASE_IMAGE の絵に任せる */
+  const generate = async (parts: Part[], aspectRatio: string | undefined, prompt: string) => {
     const res = await fetch(ENDPOINT, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': opts.apiKey },
@@ -116,7 +127,7 @@ export function createGeminiImageProvider(opts: GeminiImageProviderOptions): Ima
         contents: [{ role: 'user', parts }],
         generationConfig: {
           responseModalities: ['IMAGE'],
-          imageConfig: { imageSize: '1K', aspectRatio },
+          imageConfig: { imageSize: '1K', ...(aspectRatio === undefined ? {} : { aspectRatio }) },
         },
       }),
     })
@@ -148,11 +159,16 @@ export function createGeminiImageProvider(opts: GeminiImageProviderOptions): Ima
       const parts: Part[] = [await imagePart(req.layoutPng)]
       if (req.referencePng) parts.push(await imagePart(req.referencePng))
       parts.push(...(await characterParts(req.characterRefs, req.project.characters)))
-      if (req.previous) parts.push(await imagePart(req.previous.art))
+      const mask = req.previous?.mask
+      if (req.previous) {
+        parts.push(await imagePart(req.previous.art, mask && 'BASE_IMAGE'))
+        if (mask) parts.push(await imagePart(mask, 'MASK'))
+      }
       parts.push({ text: prompt })
       return generate(
         parts,
-        aspectRatio(panel.rect.w * pageSize.w, panel.rect.h * pageSize.h),
+        // マスク編集では元の絵と同じ寸法で返させる。丸めた比を送ると元の絵の比とずれ、マスクの位置が合わなくなる
+        mask ? undefined : aspectRatio(panel.rect.w * pageSize.w, panel.rect.h * pageSize.h),
         prompt,
       )
     },
