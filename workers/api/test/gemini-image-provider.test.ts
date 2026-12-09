@@ -27,7 +27,11 @@ function request(overrides: Partial<PanelArtRequest> = {}): PanelArtRequest {
 /** generateContent の応答。parts をそのまま 1 つ目の候補に入れる */
 const reply = (parts: unknown[]) => Response.json({ candidates: [{ content: { parts } }] })
 
-type Part = { text?: string; inlineData?: { mimeType: string; data: string } }
+type Part = {
+  text?: string
+  inlineData?: { mimeType: string; data: string }
+  imageMetadata?: { referenceType: string }
+}
 
 interface SentBody {
   contents: { role: string; parts: Part[] }[]
@@ -104,6 +108,36 @@ describe('request', () => {
       { text: res.prompt },
     ])
     expect(res.prompt).toContain('revise the previous image: 目を大きく')
+  })
+
+  test('tags the previous art BASE_IMAGE and the mask MASK, without a ratio', async () => {
+    const blob = (byte: number) => new Blob([new Uint8Array([byte])], { type: 'image/png' })
+    const res = await provider.generatePanelArt(
+      request({ previous: { art: blob(40), instruction: '目を大きく', mask: blob(50) } }),
+    )
+    const body = sentBody()
+    expect(body.contents[0]?.parts).toEqual([
+      { inlineData: { mimeType: 'image/png', data: b64(new Uint8Array([1, 2, 3])) } },
+      {
+        inlineData: { mimeType: 'image/png', data: b64(new Uint8Array([40])) },
+        imageMetadata: { referenceType: 'BASE_IMAGE' },
+      },
+      {
+        inlineData: { mimeType: 'image/png', data: b64(new Uint8Array([50])) },
+        imageMetadata: { referenceType: 'MASK' },
+      },
+      { text: res.prompt },
+    ])
+    expect(body.generationConfig.imageConfig).toEqual({ imageSize: '1K' })
+  })
+
+  test('sends the previous art untagged and with a ratio without a mask', async () => {
+    await provider.generatePanelArt(
+      request({ previous: { art: new Blob([new Uint8Array([40])]), instruction: 'x' } }),
+    )
+    const body = sentBody()
+    expect(body.contents[0]?.parts.some((p) => p.imageMetadata)).toBe(false)
+    expect(body.generationConfig.imageConfig.aspectRatio).toEqual(expect.any(String))
   })
 
   test('sends image/png for a blob without a type', async () => {

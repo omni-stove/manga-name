@@ -25,7 +25,14 @@ export const PanelArtRequestSchema = z.object({
   scene: z.string().optional(),
   referencePng: blob.optional(),
   characterRefs: z.array(z.object({ characterId: IdSchema, image: blob })).optional(),
-  previous: z.object({ art: blob, instruction: z.string() }).optional(),
+  previous: z
+    .object({
+      art: blob,
+      instruction: z.string(),
+      /** 描き直す範囲の PNG。白い所を描き直し、黒い所を残す。寸法は art と同じ */
+      mask: blob.optional(),
+    })
+    .optional(),
 })
 
 /**
