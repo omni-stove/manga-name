@@ -33,6 +33,7 @@ import {
 import { Suspense, use, useState } from 'react'
 import { assetUrl } from './asset-url'
 import { DEBOUNCE_MS, NumberField, option, SelectField, TextField } from './fields'
+import { MaskPainter } from './mask-painter'
 import styles from './panel-inspector.module.css'
 import {
   actingPatch,
@@ -103,6 +104,11 @@ export function PanelInspector({
 }: PanelInspectorProps) {
   const [instruction, setInstruction] = useState('')
   const current = currentArt(panel)
+  // マスクは塗ったときの絵の画素に合わせてあるので、採用中の絵が変われば使えない
+  const [mask, setMask] = useState<{ artId: ID; blob: Blob } | null>(null)
+  const [painting, setPainting] = useState<ID | null>(null)
+  if (mask && mask.artId !== current?.id) setMask(null)
+  if (painting !== null && painting !== current?.id) setPainting(null)
   const bubbles = byOrder(panel.bubbles)
   const speakerOf = (bubble: Bubble) =>
     characters.find((c) => c.id === bubble.speakerId)?.shortName ?? ''
@@ -304,14 +310,47 @@ export function PanelInspector({
             placeholder={m.inspector_panel_instruction_placeholder()}
             onChange={(e) => setInstruction(e.target.value)}
           />
+          {mask && (
+            <XStack wrap className={styles.mask} data-mask-set="">
+              <Typography as="span" className={styles.maskLabel}>
+                {m.inspector_mask_set()}
+              </Typography>
+              <Button size="small" onClick={() => setMask(null)}>
+                {m.inspector_mask_release()}
+              </Button>
+            </XStack>
+          )}
           <XStack wrap className={section.group}>
             <Button
               disabled={generating || !current || instruction.trim() === ''}
-              onClick={() => onGenerate(instruction.trim())}
+              onClick={() =>
+                mask
+                  ? onGenerate(instruction.trim(), mask.blob)
+                  : onGenerate(instruction.trim())
+              }
             >
               {m.inspector_panel_regenerate()}
             </Button>
+            <Button
+              disabled={generating || !current}
+              onClick={() => current && setPainting(current.id)}
+            >
+              {m.inspector_mask_open()}
+            </Button>
           </XStack>
+          {current && painting === current.id && (
+            <Suspense fallback={null}>
+              <MaskPainterFor
+                key={current.id}
+                url={assetUrl(resolveAsset, current.ref)}
+                onConfirm={(blob) => {
+                  setMask({ artId: current.id, blob })
+                  setPainting(null)
+                }}
+                onCancel={() => setPainting(null)}
+              />
+            </Suspense>
+          )}
         </>
       )}
 
@@ -490,6 +529,26 @@ function ArtItem({
   )
 }
 
+/** 採用中の絵の URL が解けてから MaskPainter を開く。解けなければ開かずにそう伝える */
+function MaskPainterFor({
+  url,
+  onConfirm,
+  onCancel,
+}: {
+  url: Promise<string | null>
+  onConfirm(mask: Blob): void
+  onCancel(): void
+}) {
+  const src = use(url)
+  return src === null ? (
+    <Typography tone="alert" role="alert">
+      {m.inspector_load_failed()}
+    </Typography>
+  ) : (
+    <MaskPainter src={src} onConfirm={onConfirm} onCancel={onCancel} />
+  )
+}
+
 function ArtImage({ url, alt }: { url: Promise<string | null>; alt: string }) {
   const resolved = use(url)
   return resolved === null ? (
@@ -503,6 +562,7 @@ if (import.meta.vitest) {
   const { describe, expect, test, vi } = import.meta.vitest
   const { act } = await import('react')
   const {
+    buttonNamed,
     choose,
     inputLabelled,
     must,
@@ -1019,6 +1079,96 @@ if (import.meta.vitest) {
       expect(regenerate.disabled).toBe(false)
       await act(async () => regenerate.click())
       expect(onGenerate).toHaveBeenLastCalledWith('もっと暗く')
+    })
+
+    /** 開いた MaskPainter の絵を 20 × 20 画素として読み込ませ、左上をなぞって決定する */
+    async function paintMask(container: HTMLElement) {
+      const img = await vi.waitFor(() => must(container.querySelector('dialog img')))
+      Object.defineProperties(img, {
+        naturalWidth: { value: 20 },
+        naturalHeight: { value: 20 },
+      })
+      await act(async () => {
+        img.dispatchEvent(new Event('load'))
+      })
+      const svg = must(container.querySelector<SVGSVGElement>('svg[data-mask-canvas]'))
+      svg.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, x: 0, y: 0, width: 20, height: 20, right: 20, bottom: 20 }) as DOMRect
+      const pointer = (type: string, x: number) => {
+        const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 5 })
+        Object.defineProperties(e, { pointerId: { value: 1 }, pointerType: { value: 'pen' } })
+        return e
+      }
+      await act(async () => {
+        svg.dispatchEvent(pointer('pointerdown', 2))
+        svg.dispatchEvent(pointer('pointermove', 8))
+        svg.dispatchEvent(pointer('pointerup', 8))
+      })
+      await act(async () => buttonNamed(container, m.inspector_mask_confirm()).click())
+      await vi.waitFor(() => expect(container.querySelector('dialog')).toBeNull())
+    }
+
+    test('a painted range goes with the instruction, and release goes back to the whole picture', async () => {
+      const onGenerate = vi.fn<(instruction?: string, mask?: Blob) => void>()
+      const { container } = await render(
+        <PanelInspector
+          panel={panelWithArts}
+          characters={project.characters}
+          onChange={() => {}}
+          onGenerate={onGenerate}
+          resolveAsset={resolveAsset}
+        />,
+      )
+      expect(container.querySelector('[data-mask-set]')).toBeNull()
+      await act(async () => buttonNamed(container, m.inspector_mask_open()).click())
+      expect(
+        (await vi.waitFor(() => must(container.querySelector('dialog img')))).getAttribute('src'),
+      ).toBe('url:blob:art_2')
+      await paintMask(container)
+      expect(must(container.querySelector('[data-mask-set]')).textContent).toContain(
+        m.inspector_mask_set(),
+      )
+
+      await act(async () =>
+        setValue(inputLabelled(container, m.inspector_panel_instruction()), '顔だけ笑顔に'),
+      )
+      const regenerate = buttonNamed(container, m.inspector_panel_regenerate())
+      await act(async () => regenerate.click())
+      expect(onGenerate).toHaveBeenLastCalledWith('顔だけ笑顔に', expect.any(Blob))
+      expect(onGenerate.mock.lastCall?.[1]?.type).toBe('image/png')
+
+      await act(async () => buttonNamed(container, m.inspector_mask_release()).click())
+      expect(container.querySelector('[data-mask-set]')).toBeNull()
+      await act(async () => regenerate.click())
+      expect(onGenerate).toHaveBeenLastCalledWith('顔だけ笑顔に')
+    })
+
+    test('the painted range is dropped when the current art changes', async () => {
+      const onGenerate = vi.fn<(instruction?: string, mask?: Blob) => void>()
+      const props = {
+        characters: project.characters,
+        onChange: () => {},
+        onGenerate,
+        resolveAsset,
+      }
+      const { container, root } = await render(<PanelInspector panel={panelWithArts} {...props} />)
+      await act(async () => buttonNamed(container, m.inspector_mask_open()).click())
+      await paintMask(container)
+      expect(container.querySelector('[data-mask-set]')).not.toBeNull()
+
+      await act(async () =>
+        root.render(<PanelInspector panel={{ ...panelWithArts, artId: 'art_3' }} {...props} />),
+      )
+      expect(container.querySelector('[data-mask-set]')).toBeNull()
+      await act(async () =>
+        setValue(inputLabelled(container, m.inspector_panel_instruction()), 'もっと暗く'),
+      )
+      await act(async () => buttonNamed(container, m.inspector_panel_regenerate()).click())
+      expect(onGenerate).toHaveBeenLastCalledWith('もっと暗く')
+
+      // 戻しても、前の絵に塗った範囲は戻らない
+      await act(async () => root.render(<PanelInspector panel={panelWithArts} {...props} />))
+      expect(container.querySelector('[data-mask-set]')).toBeNull()
     })
 
     test('shows the hint read-only and the use-hint checkbox reports its state', async () => {

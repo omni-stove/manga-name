@@ -21,8 +21,11 @@ export interface PanelInspectorProps {
   /** 生成中。「生成」と「修正して再生成」を押せなくする */
   generating?: boolean
   onChange(patch: Patch): void
-  /** instruction 付きは採用中の絵への修正指示つき再生成 */
-  onGenerate(instruction?: string): void
+  /**
+   * instruction 付きは採用中の絵への修正指示つき再生成。
+   * mask は採用中の絵と同じ寸法で、描き直す所が白の PNG。範囲を塗ったときだけ渡す
+   */
+  onGenerate(instruction?: string, mask?: Blob): void
   /** 生成に参考画像の切り抜きを渡すか。ページに参考画像が無ければ undefined で、切り替えを出さない */
   useReference?: boolean
   onUseReferenceChange?(use: boolean): void

@@ -65,5 +65,7 @@
   "inspector_mask_cancel": "キャンセル",
   "inspector_mask_painted": "塗った範囲があります",
   "inspector_mask_empty": "描き直す所を塗ってください",
-  "inspector_mask_encode_failed": "マスクを作れませんでした"
+  "inspector_mask_encode_failed": "マスクを作れませんでした",
+  "inspector_mask_set": "範囲を塗ってあります。塗った所だけを描き直します",
+  "inspector_mask_release": "範囲を解除"
 }

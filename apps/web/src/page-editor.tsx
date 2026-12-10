@@ -232,7 +232,7 @@ export interface PageEditorProps {
 }
 
 type Apply = (label: string, build: (project: Project) => Patch) => boolean
-type Generate = (panelId: ID, instruction?: string) => void
+type Generate = (panelId: ID, instruction?: string, mask?: Blob) => void
 /** コマの「参考画像を使う」。ページに参考画像が無ければ undefined */
 interface ReferenceToggle {
   uses(panelId: ID): boolean | undefined
@@ -478,8 +478,8 @@ export function PageEditor({
   const episode = project.episodes[episodeIndex] as Episode
   const selection = hasElement(page, selected) ? selected : null
   // 結果は generation がトーストと Patch で出すので、ここでは待たない
-  const generate: Generate = (panelId, instruction) =>
-    void generation.generate({ store, projectId, pageId, panelId, instruction })
+  const generate: Generate = (panelId, instruction, mask) =>
+    void generation.generate({ store, projectId, pageId, panelId, instruction, mask })
   const referenceToggle: ReferenceToggle = {
     uses: (panelId) =>
       page.reference ? usesReference(referenceOptOut, projectId, panelId) : undefined,
@@ -1127,7 +1127,7 @@ function SelectionInspector({
             panelPatch(p, pageId, selection.id, patch),
           )
         }
-        onGenerate={(instruction) => generate(selection.id, instruction)}
+        onGenerate={(instruction, mask) => generate(selection.id, instruction, mask)}
         useReference={referenceToggle.uses(selection.id)}
         onUseReferenceChange={(use) => referenceToggle.set(selection.id, use)}
         useHint={hintToggle.uses(selection.id)}
