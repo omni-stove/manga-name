@@ -19,6 +19,8 @@ jobs:
   precheck:
     uses: omni-stove/.github/.github/workflows/precheck.yml@main
     permissions:
+      contents: read
+      checks: read
       pull-requests: read
 
   checks:
@@ -247,6 +249,6 @@ jobs:
       review-comments: ${{ needs.checks.outputs.review-comments }}
       review-result: ${{ needs.checks.outputs.review-result }}
       run-fix: true
-      fix-provider: "claude"
       run-merge: true
+      fix-provider: "claude"
     secrets: inherit
