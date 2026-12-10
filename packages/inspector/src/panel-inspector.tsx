@@ -324,9 +324,7 @@ export function PanelInspector({
             <Button
               disabled={generating || !current || instruction.trim() === ''}
               onClick={() =>
-                mask
-                  ? onGenerate(instruction.trim(), mask.blob)
-                  : onGenerate(instruction.trim())
+                mask ? onGenerate(instruction.trim(), mask.blob) : onGenerate(instruction.trim())
               }
             >
               {m.inspector_panel_regenerate()}
