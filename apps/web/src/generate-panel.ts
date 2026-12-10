@@ -23,6 +23,7 @@ import {
   wantsArt,
 } from '@manga/schema'
 import { createStore, type StoreApi } from 'zustand/vanilla'
+import { upscaleForInpaint } from './inpaint-upscale'
 import { findPanel, panelPatch } from './inspector-ops'
 import type { ProjectLibrary } from './project-library'
 import { findPage } from './project-ops'
@@ -86,6 +87,11 @@ interface GenerateRequest {
    * 無ければページ全体を 1 回で生成し、このコマの分だけ切り抜いて入れる
    */
   instruction?: string
+  /**
+   * 採用中の絵と同じ寸法で、描き直す所が白の PNG。instruction があるときだけ使い、
+   * 前の絵と一緒に描き直しの API が受ける大きさへ拡大して `previous` に載せる
+   */
+  mask?: Blob
   /** 中止されたら残りの手順を止め、後から届いた応答は捨てる */
   signal?: AbortSignal
 }
@@ -156,6 +162,8 @@ export interface PanelGenerationDeps {
   batchConcurrency?: number
   /** 参考画像からコマの範囲を切り抜く。既定は canvas で描く `cropReference` */
   cropReference?: typeof cropReference
+  /** 範囲を塗った描き直しの前の絵とマスクをそろえて拡大する。既定は canvas で描く `upscaleForInpaint` */
+  upscaleForInpaint?: (image: Blob, mask: Blob) => Promise<{ image: Blob; mask: Blob }>
 }
 
 /** コマに登場するキャラ。順は panelCharacterIds */
@@ -247,7 +255,7 @@ function addArtPatch(project: Project, pageId: ID, panelId: ID, art: PanelArt): 
  * コマの生成をまとめる。`generate` は 1 コマ分で、修正指示なしのときはページ全体を 1 回で生成し（`runPage`）、
  * そのコマの分だけ切り抜いて入れる。他のコマには触らない。
  * 修正指示つきのときは前の絵を渡す必要があるのでコマ単位で生成する:
- * 配置図 → 参考画像の切り抜き → 登場キャラの参照画像 → 前回の絵 → 診断のヒント → コマが属するシーン →
+ * 配置図 → 参考画像の切り抜き → 登場キャラの参照画像 → 前回の絵（マスクがあれば一緒に拡大）→ 診断のヒント → コマが属するシーン →
  * ImageProvider → putAsset → applyPatch(ai)。
  * `generateAll` はページごとに、ページ全体を 1 回で生成してコマごとに切り抜く（`runPage`）。
  * 生成は store の外で進め、結果だけを Patch で入れるので Undo で生成前に戻せる。アセットは残る。
@@ -263,6 +271,7 @@ export function createPanelGeneration(deps: PanelGenerationDeps): PanelGeneratio
     layoutLongSide = 1024,
     batchConcurrency = 3,
     cropReference: crop = cropReference,
+    upscaleForInpaint: upscale = upscaleForInpaint,
   } = deps
   const generating = createStore<GeneratingState>()(() => ({
     panels: new Set(),
@@ -327,6 +336,7 @@ export function createPanelGeneration(deps: PanelGenerationDeps): PanelGeneratio
     pageId,
     panelId,
     instruction,
+    mask,
     signal,
   }: GenerateRequest) => {
     signal?.throwIfAborted()
@@ -359,6 +369,8 @@ export function createPanelGeneration(deps: PanelGenerationDeps): PanelGeneratio
     const referencePng = await loadReference(page.reference, projectId, panel, pageSize)
     const characterRefs = await loadCharacterRefs(panelCharacters(panel, characters))
     const previous = await loadPrevious(panel, instruction)
+    const inpaint = mask && (await upscale(previous.art, mask))
+    signal?.throwIfAborted()
     const hint = usesHint(hintOptOut.getState(), projectId, panelId)
       ? hintFor(page, panel, settings)
       : undefined
@@ -370,7 +382,9 @@ export function createPanelGeneration(deps: PanelGenerationDeps): PanelGeneratio
       layoutPng,
       ...(referencePng && { referencePng }),
       ...(characterRefs.length > 0 && { characterRefs }),
-      previous: { art: previous.art, instruction: previous.instruction },
+      previous: inpaint
+        ? { art: inpaint.image, instruction: previous.instruction, mask: inpaint.mask }
+        : { art: previous.art, instruction: previous.instruction },
       ...(hint && { hint }),
       ...(scene && { scene }),
     }
@@ -646,6 +660,7 @@ if (import.meta.vitest) {
   /** 渡さなかった生成は Fake のもの */
   const setup = (
     overrides: Partial<Pick<ImageProvider, 'generatePanelArt' | 'generatePageArt'>> = {},
+    deps: Pick<PanelGenerationDeps, 'upscaleForInpaint'> = {},
   ) => {
     const imageProvider = { ...createFakeImageProvider(), ...overrides }
     const storage = createMemoryStorage()
@@ -662,14 +677,15 @@ if (import.meta.vitest) {
       onBatchDone,
       now: () => NOW,
       layoutLongSide: 64,
+      ...deps,
     })
     const panelNow = () => {
       const found = findPanel(store.get().episodes[0]?.pages[0] ?? page, panelId)
       if (!found) throw new Error('panel が消えた')
       return found.panel
     }
-    const generate = (instruction?: string) =>
-      generation.generate({ store, projectId: sample.id, pageId, panelId, instruction })
+    const generate = (instruction?: string, mask?: Blob) =>
+      generation.generate({ store, projectId: sample.id, pageId, panelId, instruction, mask })
     const close = () => {
       open = false
     }
@@ -734,6 +750,63 @@ if (import.meta.vitest) {
       expect(seen).toHaveLength(1)
       expect(seen[0]?.previous?.instruction).toBe('もっと明るく')
       expect(seen[0]?.previous?.art).toBeInstanceOf(Blob)
+      expect(seen[0]?.previous).not.toHaveProperty('mask')
+    })
+
+    test('a painted mask is enlarged together with the previous art and sent in previous', async () => {
+      const seen: PanelArtRequest[] = []
+      const fake = createFakeImageProvider()
+      const scaled = {
+        image: new Blob(['scaled image'], { type: 'image/png' }),
+        mask: new Blob(['scaled mask'], { type: 'image/png' }),
+      }
+      const upscaleForInpaint = vi.fn(async (_image: Blob, _mask: Blob) => scaled)
+      const { generate, panelNow, library } = setup(
+        {
+          generatePanelArt(req) {
+            seen.push(req)
+            return fake.generatePanelArt(req)
+          },
+        },
+        { upscaleForInpaint },
+      )
+      await generate()
+      const first = panelNow().arts[0]
+      const mask = new Blob(['mask'], { type: 'image/png' })
+      expect(await generate('顔だけ笑顔に', mask)).toBe('done')
+
+      expect(upscaleForInpaint).toHaveBeenCalledTimes(1)
+      const [image, sentMask] = upscaleForInpaint.mock.calls[0] ?? []
+      const stored = await library.loadAsset(first?.ref ?? '')
+      expect(await image?.arrayBuffer()).toEqual(await stored.arrayBuffer())
+      expect(sentMask).toBe(mask)
+      expect(seen[0]?.previous?.art).toBe(scaled.image)
+      expect(seen[0]?.previous?.mask).toBe(scaled.mask)
+      expect(seen[0]?.previous?.instruction).toBe('顔だけ笑顔に')
+
+      const after = panelNow()
+      expect(after.arts).toHaveLength(2)
+      expect(after.arts[1]).toMatchObject({ parentId: first?.id, instruction: '顔だけ笑顔に' })
+      expect(after.artId).toBe(after.arts[1]?.id)
+    })
+
+    test('a failure to enlarge the mask notifies and leaves the project untouched', async () => {
+      const { generate, store, notify } = setup(
+        {},
+        {
+          upscaleForInpaint: async () => {
+            throw new Error('decode failed')
+          },
+        },
+      )
+      await generate()
+      const before = store.get()
+      expect(await generate('直して', new Blob(['mask']))).toBe('failed')
+      expect(store.get()).toBe(before)
+      expect(notify).toHaveBeenCalledWith(
+        m.web_generate_panel_failed({ reason: 'decode failed' }),
+        { signIn: false },
+      )
     })
 
     test('an instruction without an adopted art fails without a patch', async () => {
