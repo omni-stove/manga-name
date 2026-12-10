@@ -93,3 +93,12 @@ export interface PageScriptInspectorProps {
   editable?: boolean
   onChange(patch: Patch): void
 }
+
+export interface MaskPainterProps {
+  /** 採用中の絵の表示用 URL */
+  src: string
+  /** 元の絵と同じピクセル寸法で、塗った所が白、それ以外が黒の PNG を受け取る。親が閉じる */
+  onConfirm(mask: Blob): void
+  /** キャンセル、Esc で呼ぶ。親が閉じる */
+  onCancel(): void
+}
