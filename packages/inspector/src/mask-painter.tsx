@@ -4,13 +4,7 @@ import { Button, Dialog, Field, SegmentedControl, Typography } from '@manga/ui'
 import { type PointerEvent, useId, useReducer, useState } from 'react'
 import styles from './mask-painter.module.css'
 import { encodeMaskPng } from './mask-png'
-import {
-  type Point,
-  rasterizeStrokes,
-  type Stroke,
-  stampStroke,
-  strokePath,
-} from './mask-strokes'
+import { type Point, rasterizeStrokes, type Stroke, stampStroke, strokePath } from './mask-strokes'
 import type { MaskPainterProps } from './types'
 
 type Tool = 'brush' | 'eraser'
@@ -43,7 +37,10 @@ type PaintAction =
   | { type: 'undo' }
   | { type: 'clear' }
 
-const INITIAL: PaintState = { strokes: [], bits: null, painted: false,
+const INITIAL: PaintState = {
+  strokes: [],
+  bits: null,
+  painted: false,
   past: [],
   size: null,
   drawing: null,
