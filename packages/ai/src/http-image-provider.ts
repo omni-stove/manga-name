@@ -23,8 +23,8 @@ export const PROMPT_HEADER = 'x-ai-prompt'
 
 /**
  * Workers のプロキシ `POST /v1/ai/panel-art`、`POST /v1/ai/page-art`、`POST /v1/ai/character-art` を叩く ImageProvider。
- * panel-art の multipart は json（Blob を除いた PanelArtRequest）/ layout / reference / character_<id> / previous で組み立て、
- * page-art も同じ形で previous が無い。character-art は CharacterArtRequest を JSON で送る。
+ * panel-art の multipart は json（Blob を除いた PanelArtRequest）/ layout / reference / character_<id> / previous / mask で組み立て、
+ * page-art も同じ形で previous と mask が無い。character-art は CharacterArtRequest を JSON で送る。
  * トークン無しと 401 は SignInRequiredError、ほかの HTTP エラーは readApiError の Error（多くは ApiError）を throw する。
  */
 export function createHttpImageProvider(opts: HttpProviderOptions): ImageProvider {
@@ -80,6 +80,7 @@ export function createHttpImageProvider(opts: HttpProviderOptions): ImageProvide
         req,
       )
       if (req.previous) form.set('previous', req.previous.art, 'previous.png')
+      if (req.previous?.mask) form.set('mask', req.previous.mask, 'mask.png')
 
       const res = await post('/v1/ai/panel-art', { body: form })
       return {
@@ -161,6 +162,27 @@ if (import.meta.vitest) {
     expect(res.provider).toBe('real')
     expect(res.prompt).toBe('絵')
     expect(new Uint8Array(await res.image.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  test('generatePanelArt posts the mask as its own part and keeps it out of json', async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const form = init.body as FormData
+      expect([...form.keys()].sort()).toEqual(['json', 'layout', 'mask', 'previous'])
+      expect(JSON.parse(form.get('json') as string).previous).toEqual({ instruction: 'darker' })
+      expect(await fileText(form.get('previous'))).toBe('p')
+      expect(await fileText(form.get('mask'))).toBe('m')
+      return new Response(new Uint8Array([1]), { headers: { [PROVIDER_HEADER]: 'real' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await createHttpImageProvider({
+      baseUrl: 'https://api.example',
+      getToken: async () => 'tok',
+    }).generatePanelArt({
+      ...req,
+      previous: { art: new Blob(['p']), instruction: 'darker', mask: new Blob(['m']) },
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   test('generatePageArt posts the page, hints, scenes and images without a previous art', async () => {
