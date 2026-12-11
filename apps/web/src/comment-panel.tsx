@@ -322,13 +322,12 @@ function Entry({ name, at, body }: { name: string; at: string; body: string }) {
 
 if (import.meta.vitest) {
   const { afterEach, describe, expect, test, vi } = import.meta.vitest
-  const { act } = await import('react')
-  const { createRoot } = await import('react-dom/client')
+  const { cleanup, render: renderDom, within } = await import('@testing-library/react')
+  const { userEvent } = await import('@testing-library/user-event')
   const { applyPatches, enablePatches, produce } = await import('immer')
   const { PageSchema } = await import('@manga/schema')
   const { toImmerPatch } = await import('./store/json-patch')
 
-  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   enablePatches()
 
   const alice = { id: 'usr_a', name: 'アリス' }
@@ -407,59 +406,34 @@ if (import.meta.vitest) {
     )
   }
 
-  const roots: ReturnType<typeof createRoot>[] = []
-  afterEach(() => {
-    for (const root of roots.splice(0)) act(() => root.unmount())
-    document.body.replaceChildren()
-  })
+  // vitest の globals を切っているので、Testing Library は afterEach を見つけられず自分では片付けない
+  afterEach(cleanup)
 
-  const render = async (props: HarnessProps) => {
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    roots.push(root)
-    await act(async () => root.render(<Harness {...props} />))
-    return container
+  /** パネルを描き、その中だけを探すクエリを返す。1 つのテストで 2 つ描いても混ざらない */
+  const render = (props: HarnessProps) => {
+    const { container } = renderDom(<Harness {...props} />)
+    return within(container)
   }
+  type View = ReturnType<typeof render>
 
-  const must = <T,>(value: T | null | undefined): T => {
-    if (value === null || value === undefined) throw new Error('missing')
-    return value
+  const writeArea = (view: View) =>
+    view.getByRole<HTMLTextAreaElement>('textbox', { name: m.web_comments_write() })
+  const writeButton = (view: View) =>
+    view.getByRole<HTMLButtonElement>('button', { name: m.web_comments_write() })
+  const showResolved = (view: View) =>
+    view.getByRole('checkbox', { name: m.web_comments_show_resolved() })
+
+  /** 指摘の li を並び順で返す。返信も listitem なので、role ではなく指摘の印で探す */
+  const threadItems = (view: View) =>
+    view
+      .queryAllByRole('listitem')
+      .filter((li) => li.dataset.commentThread !== undefined)
+      .map((li) => ({ li, scope: within(li) }))
+  const threadWith = (view: View, text: string) => {
+    const found = threadItems(view).find(({ li }) => li.textContent?.includes(text))
+    if (!found) throw new Error(`no comment thread contains "${text}"`)
+    return found
   }
-
-  const buttons = (scope: ParentNode, name: string) =>
-    [...scope.querySelectorAll('button')].filter((b) => b.textContent === name)
-  const button = (scope: ParentNode, name: string) => must(buttons(scope, name)[0])
-  const threadItems = (container: HTMLElement) => [
-    ...container.querySelectorAll<HTMLElement>('[data-comment-thread]'),
-  ]
-  const threadWith = (container: HTMLElement, text: string) =>
-    must(threadItems(container).find((li) => li.textContent?.includes(text)))
-  const writeArea = (container: HTMLElement) =>
-    must(
-      [...container.querySelectorAll('label')]
-        .find((l) => l.firstElementChild?.textContent === m.web_comments_write())
-        ?.querySelector('textarea'),
-    )
-  const replyArea = (scope: ParentNode) =>
-    must(
-      scope.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${m.web_comments_reply()}"]`),
-    )
-  const showResolved = (container: HTMLElement) =>
-    must(
-      [...container.querySelectorAll('label')]
-        .find((l) => l.textContent === m.web_comments_show_resolved())
-        ?.querySelector('input'),
-    )
-
-  /** React が拾う形で入力欄の値を変える */
-  const type = (area: HTMLTextAreaElement, value: string) =>
-    act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-      must(set).call(area, value)
-      area.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-  const click = (el: HTMLElement) => act(async () => el.click())
 
   describe('selectionTarget', () => {
     test('ties a comment to the selected panel or bubble, else to the page', () => {
@@ -486,20 +460,24 @@ if (import.meta.vitest) {
 
   describe('CommentPanel', () => {
     test('writes, replies, resolves and reopens a comment', async () => {
+      const user = userEvent.setup()
       let page = basePage()
-      const container = await render({
+      const view = render({
         initial: page,
         selection: { kind: 'panel', id: 'pn_2' },
         onPage: (next) => {
           page = next
         },
       })
-      expect(container.textContent).toContain(m.web_comments_open_count({ count: 0 }))
+      view.getByText(m.web_comments_open_count({ count: 0 }))
 
-      const write = writeArea(container)
-      expect(button(container, m.web_comments_write()).disabled).toBe(true)
-      await type(write, '  ここを大きく  ')
-      await click(button(container, m.web_comments_write()))
+      const write = view.getByRole<HTMLTextAreaElement>('textbox', {
+        name: m.web_comments_write(),
+        description: m.web_comments_target_panel({ n: 2 }),
+      })
+      expect(writeButton(view)).toHaveProperty('disabled', true)
+      await user.type(write, '  ここを大きく  ')
+      await user.click(writeButton(view))
       expect(write.value).toBe('')
       expect(page.comments).toEqual([
         expect.objectContaining({
@@ -509,87 +487,93 @@ if (import.meta.vitest) {
           body: 'ここを大きく',
         }),
       ])
-      let item = threadWith(container, 'ここを大きく')
-      expect(item.textContent).toContain(m.web_comments_target_panel({ n: 2 }))
-      expect(item.textContent).toContain(alice.name)
-      expect(must(item.querySelector('time')).dateTime).toBe(page.comments?.[0]?.createdAt)
-      expect(container.textContent).toContain(m.web_comments_open_count({ count: 1 }))
+      let item = threadWith(view, 'ここを大きく')
+      item.scope.getByRole('button', { name: m.web_comments_target_panel({ n: 2 }) })
+      item.scope.getByText(alice.name)
+      expect(item.li.querySelector('time')?.dateTime).toBe(page.comments?.[0]?.createdAt)
+      view.getByText(m.web_comments_open_count({ count: 1 }))
 
-      await type(replyArea(item), '直しました')
-      await click(button(item, m.web_comments_reply()))
+      await user.type(
+        item.scope.getByRole('textbox', { name: m.web_comments_reply() }),
+        '直しました',
+      )
+      await user.click(item.scope.getByRole('button', { name: m.web_comments_reply() }))
       expect(page.comments?.[0]?.replies).toEqual([
         expect.objectContaining({ authorId: alice.id, authorName: alice.name, body: '直しました' }),
       ])
-      item = threadWith(container, 'ここを大きく')
-      expect(item.textContent).toContain('直しました')
+      item = threadWith(view, 'ここを大きく')
+      item.scope.getByText('直しました')
 
-      await click(button(item, m.web_comments_resolve()))
+      await user.click(item.scope.getByRole('button', { name: m.web_comments_resolve() }))
       expect(page.comments?.[0]).toMatchObject({ resolvedBy: alice.id })
-      expect(threadItems(container)).toHaveLength(0)
-      expect(container.textContent).toContain(m.web_comments_open_count({ count: 0 }))
+      expect(threadItems(view)).toHaveLength(0)
+      view.getByText(m.web_comments_open_count({ count: 0 }))
 
-      await click(showResolved(container))
-      item = threadWith(container, 'ここを大きく')
-      expect(item.dataset.resolved).toBe('true')
-      expect(item.textContent).toContain('直しました')
-      expect(item.querySelector('textarea')).toBeNull()
+      await user.click(showResolved(view))
+      item = threadWith(view, 'ここを大きく')
+      expect(item.li.dataset.resolved).toBe('true')
+      item.scope.getByText('直しました')
+      expect(item.scope.queryByRole('textbox')).toBeNull()
 
-      await click(button(item, m.web_comments_reopen()))
+      await user.click(item.scope.getByRole('button', { name: m.web_comments_reopen() }))
       expect(page.comments?.[0]).not.toHaveProperty('resolvedAt')
       expect(page.comments?.[0]).not.toHaveProperty('resolvedBy')
-      expect(threadItems(container)).toHaveLength(1)
-      expect(buttons(container, m.web_comments_resolve())).toHaveLength(1)
+      expect(threadItems(view)).toHaveLength(1)
+      expect(view.getAllByRole('button', { name: m.web_comments_resolve() })).toHaveLength(1)
     })
 
     test('ties a new comment to the page without a selection and to a selected bubble', async () => {
+      const user = userEvent.setup()
       let page = basePage()
       const onPage = (next: Page) => {
         page = next
       }
-      const container = await render({ initial: page, onPage })
-      await type(writeArea(container), 'ページ全体')
-      await click(button(container, m.web_comments_write()))
+      const whole = render({ initial: page, onPage })
+      await user.type(writeArea(whole), 'ページ全体')
+      await user.click(writeButton(whole))
       expect(page.comments?.[0]?.target).toEqual({ kind: 'page' })
 
-      const bubble = await render({
+      const bubble = render({
         initial: page,
         selection: { kind: 'bubble', id: 'bb_1' },
         onPage,
       })
-      await type(writeArea(bubble), 'セリフ')
-      await click(button(bubble, m.web_comments_write()))
+      bubble.getByRole('textbox', {
+        name: m.web_comments_write(),
+        description: m.web_comments_target_bubble(),
+      })
+      await user.type(writeArea(bubble), 'セリフ')
+      await user.click(writeButton(bubble))
       expect(page.comments?.[1]?.target).toEqual({
         kind: 'bubble',
         panelId: 'pn_1',
         bubbleId: 'bb_1',
       })
-      expect(threadWith(bubble, 'セリフ').textContent).toContain(m.web_comments_target_bubble())
+      threadWith(bubble, 'セリフ').scope.getByRole('button', {
+        name: m.web_comments_target_bubble(),
+      })
     })
 
     test('lists open comments newest first and keeps resolved ones behind the toggle', async () => {
-      const container = await render({
+      const user = userEvent.setup()
+      const view = render({
         initial: basePage([
           thread('cm_old', { createdAt: '2026-11-29T00:00:00Z' }),
           thread('cm_done', { resolvedAt: '2026-11-30T03:00:00Z', resolvedBy: bob.id }),
           thread('cm_new', { createdAt: '2026-11-30T02:00:00.000Z' }),
         ]),
       })
-      expect(threadItems(container).map((li) => li.dataset.commentThread)).toEqual([
-        'cm_new',
-        'cm_old',
-      ])
-      expect(container.textContent).not.toContain('本文 cm_done')
-      await click(showResolved(container))
-      expect(threadItems(container).map((li) => li.dataset.commentThread)).toEqual([
-        'cm_new',
-        'cm_old',
-        'cm_done',
-      ])
+      const ids = () => threadItems(view).map(({ li }) => li.dataset.commentThread)
+      expect(ids()).toEqual(['cm_new', 'cm_old'])
+      expect(view.queryByText('本文 cm_done')).toBeNull()
+      await user.click(showResolved(view))
+      expect(ids()).toEqual(['cm_new', 'cm_old', 'cm_done'])
     })
 
     test('lets a viewer read but not write', async () => {
+      const user = userEvent.setup()
       const onApply = vi.fn()
-      const container = await render({
+      const view = render({
         initial: basePage([
           thread('cm_1', {
             replies: [
@@ -607,48 +591,53 @@ if (import.meta.vitest) {
         role: 'viewer',
         onApply,
       })
-      expect(container.textContent).toContain('本文 cm_1')
-      expect(container.textContent).toContain('返信の本文')
-      expect(container.textContent).toContain(bob.name)
-      expect(container.querySelector('textarea')).toBeNull()
-      expect(buttons(container, m.web_comments_write())).toHaveLength(0)
-      expect(buttons(container, m.web_comments_reply())).toHaveLength(0)
-      expect(buttons(container, m.web_comments_resolve())).toHaveLength(0)
+      view.getByText('本文 cm_1')
+      view.getByText('返信の本文')
+      view.getByText(bob.name)
+      expect(view.queryByRole('textbox')).toBeNull()
+      for (const name of [
+        m.web_comments_write(),
+        m.web_comments_reply(),
+        m.web_comments_resolve(),
+      ]) {
+        expect(view.queryByRole('button', { name })).toBeNull()
+      }
 
-      await click(showResolved(container))
-      expect(container.textContent).toContain('本文 cm_2')
-      expect(buttons(container, m.web_comments_reopen())).toHaveLength(0)
+      await user.click(showResolved(view))
+      view.getByText('本文 cm_2')
+      expect(view.queryByRole('button', { name: m.web_comments_reopen() })).toBeNull()
       expect(onApply).not.toHaveBeenCalled()
     })
 
-    test('asks a signed-out user to sign in and lets them only read', async () => {
+    test('asks a signed-out user to sign in and lets them only read', () => {
       const onApply = vi.fn()
-      const container = await render({
+      const view = render({
         initial: basePage([thread('cm_1')]),
         user: null,
         onApply,
       })
-      expect(container.textContent).toContain(m.web_comments_sign_in_to_write())
-      expect(container.textContent).toContain('本文 cm_1')
-      expect(container.querySelector('textarea')).toBeNull()
-      expect(buttons(container, m.web_comments_resolve())).toHaveLength(0)
+      view.getByText(m.web_comments_sign_in_to_write())
+      view.getByText('本文 cm_1')
+      expect(view.queryByRole('textbox')).toBeNull()
+      expect(view.queryByRole('button', { name: m.web_comments_resolve() })).toBeNull()
       expect(onApply).not.toHaveBeenCalled()
 
-      const viewer = await render({ initial: basePage(), user: null, role: 'viewer' })
-      expect(viewer.textContent).not.toContain(m.web_comments_sign_in_to_write())
+      const viewer = render({ initial: basePage(), user: null, role: 'viewer' })
+      expect(viewer.queryByText(m.web_comments_sign_in_to_write())).toBeNull()
     })
 
     test('records a user without a display name as unnamed', async () => {
+      const user = userEvent.setup()
       let page = basePage()
-      const container = await render({
+      const view = render({
         initial: page,
         user: { id: 'usr_c', name: ' ' },
         onPage: (next) => {
           page = next
         },
       })
-      await type(writeArea(container), '名前なし')
-      await click(button(container, m.web_comments_write()))
+      await user.type(writeArea(view), '名前なし')
+      await user.click(writeButton(view))
       expect(page.comments?.[0]).toMatchObject({
         authorId: 'usr_c',
         authorName: m.web_comments_unnamed_author(),
@@ -656,8 +645,9 @@ if (import.meta.vitest) {
     })
 
     test('shows a comment whose target is gone as a comment on the page', async () => {
+      const user = userEvent.setup()
       const onSelectTarget = vi.fn()
-      const container = await render({
+      const view = render({
         initial: basePage([
           thread('cm_gone', { target: { kind: 'panel', panelId: 'pn_x' } }),
           thread('cm_page'),
@@ -665,34 +655,34 @@ if (import.meta.vitest) {
         ]),
         onSelectTarget,
       })
-      const gone = threadWith(container, '本文 cm_gone')
-      expect(gone.textContent).toContain(m.web_comments_target_page())
-      expect(gone.textContent).toContain(m.web_comments_target_gone())
-      expect(threadWith(container, '本文 cm_page').textContent).not.toContain(
-        m.web_comments_target_gone(),
-      )
+      const gone = threadWith(view, '本文 cm_gone').scope
+      gone.getByText(m.web_comments_target_gone())
+      const page = threadWith(view, '本文 cm_page').scope
+      page.getByRole('button', { name: m.web_comments_target_page() })
+      expect(page.queryByText(m.web_comments_target_gone())).toBeNull()
 
-      await click(button(gone, m.web_comments_target_page()))
+      await user.click(gone.getByRole('button', { name: m.web_comments_target_page() }))
       expect(onSelectTarget).toHaveBeenLastCalledWith(null)
-      const bubble = threadWith(container, '本文 cm_bubble')
-      expect(bubble.textContent).not.toContain(m.web_comments_target_gone())
-      await click(button(bubble, m.web_comments_target_bubble()))
+      const bubble = threadWith(view, '本文 cm_bubble').scope
+      expect(bubble.queryByText(m.web_comments_target_gone())).toBeNull()
+      await user.click(bubble.getByRole('button', { name: m.web_comments_target_bubble() }))
       expect(onSelectTarget).toHaveBeenLastCalledWith({ kind: 'bubble', id: 'bb_1' })
     })
 
     test('keeps the text and says why when the patch is refused', async () => {
-      const container = await render({
+      const user = userEvent.setup()
+      const view = render({
         initial: basePage(),
         onApply: () => {
           throw new Error('refused')
         },
       })
-      const write = writeArea(container)
-      await type(write, '残る')
-      await click(button(container, m.web_comments_write()))
+      const write = writeArea(view)
+      await user.type(write, '残る')
+      await user.click(writeButton(view))
       expect(write.value).toBe('残る')
-      expect(must(container.querySelector('[role="alert"]')).textContent).toContain('refused')
-      expect(threadItems(container)).toHaveLength(0)
+      expect(view.getByRole('alert').textContent).toContain('refused')
+      expect(threadItems(view)).toHaveLength(0)
     })
   })
 }
